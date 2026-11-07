@@ -400,12 +400,12 @@ document.querySelector("#row-next").addEventListener("click", () => {
 const sectionHeads = {
   data: {
     eyebrow: "Данные",
-    title: "Структура массива",
-    lead: "",
+    title: "Данные",
+    lead: "Проверьте вопросы и их типы. Нажмите на название, чтобы открыть настройки вопроса.",
   },
   reports: {
-    eyebrow: "Ручной отчёт",
-    title: "Книга Excel",
+    eyebrow: "Отчёт",
+    title: "Настройка проекта",
     lead: "",
   },
 };
@@ -551,6 +551,7 @@ function inspectorIsDirty(panel) {
 
 // true — можно продолжать: редактор чистый или аналитик согласился потерять ввод.
 function confirmDiscard(panel) {
+  if (!confirmReportDraftDiscard()) return false;
   if (!panel || panel.hidden || !inspectorIsDirty(panel)) return true;
   if (!confirm("Есть несохранённые изменения. Закрыть редактор без сохранения?")) return false;
   markInspectorClean(panel);
@@ -568,7 +569,7 @@ function confirmDiscard(panel) {
 
 window.addEventListener("beforeunload", event => {
   const panel = openInspectorPanel();
-  if (panel && inspectorIsDirty(panel)) {
+  if (reportDraftIsDirty() || (panel && inspectorIsDirty(panel))) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -652,6 +653,7 @@ function syncSectionChrome(view) {
   document.querySelector("#structure-toolbar").hidden = view !== "data";
   document.querySelector("#report-toolbar").hidden = view !== "reports";
   document.querySelector("#report-launch").hidden = view !== "reports";
+  renderReportTabs();
 }
 
 // Разделы проекта по макету v8. «Данные» и «Отчёты» живут на холсте,
@@ -668,6 +670,7 @@ function setView(view) {
     return;
   }
   currentView = view;
+  document.querySelector("#app-shell").dataset.view = view;
   closePicker();
   closeAllInspectors();
   const onCanvas = CANVAS_VIEWS.includes(view);
@@ -680,7 +683,8 @@ function setView(view) {
   if (onCanvas) {
     renderSectionHead(view);
     renderTable();
-    if (view === "reports") void loadReportPreflight();
+    // Проверка читает массив целиком: запускается на обзоре, не на каждой вкладке.
+    if (view === "reports" && reportTab === "setup") void loadReportPreflight();
   } else if (view === "tables") {
     window.Shell.activateTables();
   } else if (view === "analysis") {
@@ -735,16 +739,20 @@ document.querySelector("#entity-list").addEventListener("click", event => {
   // кнопка — редактор, лист настроек или структуру.
   const pickerAnchor = event.target.closest("[data-picker]");
   if (pickerAnchor) {
-    openPicker(pickerAnchor.dataset.picker, pickerAnchor);
+    setReportTab({ banner: "banners", filter: "filters", weight: "weights" }[pickerAnchor.dataset.picker]);
     return;
   }
   const editButton = event.target.closest("[data-edit]");
   if (editButton) {
+    const tab = { banner: "banners", filter: "filters", weight: "weights" }[editButton.dataset.edit];
+    if (tab && reportTab !== tab && !setReportTab(tab)) return;
     openEntityEditor(editButton.dataset.edit, editButton.dataset.id);
     return;
   }
   const newButton = event.target.closest("[data-new]");
   if (newButton) {
+    const tab = { banner: "banners", filter: "filters", weight: "weights" }[newButton.dataset.new];
+    if (tab && reportTab !== tab && !setReportTab(tab)) return;
     openEntityEditor(newButton.dataset.new);
     return;
   }

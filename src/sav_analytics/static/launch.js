@@ -7,7 +7,7 @@ async function loadReportPreflight() {
   if (!currentProject) return;
   const container = document.querySelector("#report-preflight");
   const revision = currentProject.configuration?.revision ?? null;
-  if (preflightCache.report && preflightCache.revision === revision) {
+  if (preflightCache.report && preflightCache.projectId === currentProject.id && preflightCache.revision === revision) {
     renderLaunchStatus(preflightCache.report);
     return;
   }
@@ -15,66 +15,11 @@ async function loadReportPreflight() {
   const projectId = currentProject.id;
   try {
     const report = await api(`/api/projects/${projectId}/reports/preflight`);
-    preflightCache = { revision, report };
+    preflightCache = { projectId, revision, report };
     if (currentProject?.id === projectId && currentView === "reports") renderLaunchStatus(report);
   } catch (error) {
     container.innerHTML = `<span class="pf error"><i></i>${escapeHtml(error.message)}</span>`;
   }
-}
-
-// История запусков — индекс неизменных сборок проекта. Кэшируется на проект
-// и сбрасывается после каждой сборки: только тогда в ней что-то меняется.
-const runHistoryCache = new Map();
-
-async function loadRunHistory(force = false) {
-  if (!currentProject) return;
-  const projectId = currentProject.id;
-  if (!force && runHistoryCache.has(projectId)) {
-    renderRunHistory(runHistoryCache.get(projectId));
-    return;
-  }
-  try {
-    const history = await api(`/api/projects/${projectId}/reports/history`);
-    runHistoryCache.set(projectId, history.runs);
-    if (currentProject?.id === projectId && currentView === "reports") renderRunHistory(history.runs);
-  } catch (error) {
-    const box = document.querySelector("#report-runs");
-    if (box) box.innerHTML = `<p class="runs-empty">${escapeHtml(error.message)}</p>`;
-  }
-}
-
-function renderRunHistory(runs) {
-  const box = document.querySelector("#report-runs");
-  if (!box) return;
-  if (!runs.length) {
-    box.innerHTML = '<p class="runs-empty">Отчёт ещё не собирался. Каждая сборка появится здесь и останется доступной.</p>';
-    return;
-  }
-  box.innerHTML = runs.map(run => {
-    const when = new Date(run.created_at).toLocaleString("ru-RU", {
-      day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
-    });
-    const table = run.kind === "table";
-    const parts = [`ревизия <b>${escapeHtml(run.configuration_revision)}</b>`];
-    const summary = run.summary;
-    if (summary) {
-      if (table) parts.unshift(summary.scope === "table" ? "выгрузка таблицы" : "отчёт по разрезу «Таблиц»");
-      else if (summary.book && reportBooks().length > 1) parts.unshift(`книга «${escapeHtml(summary.book)}»`);
-      parts.push(escapeHtml(plural(summary.questions, "вопрос", "вопроса", "вопросов")));
-      parts.push(summary.banner ? `разрез «${escapeHtml(summary.banner)}»` : "только Total");
-      if (summary.filter) parts.push(`фильтр «${escapeHtml(summary.filter)}»`);
-      if (summary.weight) parts.push(`вес ${escapeHtml(summary.weight)}`);
-    }
-    const current = run.current ? '<span class="run-current">текущие настройки</span>' : "";
-    const links = table
-      ? `<a href="${escapeAttribute(run.downloads.table)}">Excel</a>`
-      : downloadLinks(run.downloads, "");
-    return `<div class="run">
-      <time datetime="${escapeAttribute(run.created_at)}">${escapeHtml(when)}${current}</time>
-      <span class="run-meta">${parts.join(" · ")}</span>
-      <span class="run-links">${links}</span>
-    </div>`;
-  }).join("");
 }
 
 function renderLaunchStatus(report) {
@@ -171,7 +116,6 @@ async function resumeReportJob() {
   }
   const links = downloadLinks(result.downloads || {}, " · ", "report-ready-link");
   status.innerHTML = `Отчёт, собиравшийся до перезагрузки, готов: ${links}`;
-  if (currentView === "reports") void loadRunHistory(true);
 }
 
 // Панель под шапкой: статус, полоса прогресса и список находок. Элементы
@@ -209,6 +153,10 @@ const REPORT_BUTTONS = "#download-report, #download-statistics, #launch-report, 
 
 async function downloadPreparedReport(event) {
   event.preventDefault();
+  if (reportDraftIsDirty()) {
+    showToast("Примените или отмените изменения перед сборкой отчёта");
+    return;
+  }
   const link = event.currentTarget;
   if (!currentProject || link.getAttribute("aria-disabled") === "true") return;
   const downloads = [...document.querySelectorAll(REPORT_BUTTONS)];
@@ -274,8 +222,6 @@ async function downloadPreparedReport(event) {
     // ревизию конфигурации, а с ней и результат проверки.
     if (currentView === "reports") void loadReportPreflight();
     // Сборка — единственное, что меняет историю запусков.
-    if (currentProject) runHistoryCache.delete(currentProject.id);
-    if (currentView === "reports") void loadRunHistory(true);
     // Найденные проблемы и ошибки остаются на экране: их нужно прочитать,
     // а не поймать взглядом за три секунды.
     if (!keepOpen) {
@@ -309,6 +255,10 @@ function renderPreflightFindings(container, preflight) {
 // всеми, а готовые сборки отдаёт одним архивом. Выбранная книга не меняется.
 async function prepareAllBooks(event) {
   event.preventDefault();
+  if (reportDraftIsDirty()) {
+    showToast("Примените или отмените изменения перед сборкой отчёта");
+    return;
+  }
   const button = event.currentTarget;
   if (!currentProject || button.getAttribute("aria-disabled") === "true") return;
   const projectId = currentProject.id;
@@ -366,8 +316,6 @@ async function prepareAllBooks(event) {
     buttons.forEach(item => item.setAttribute("aria-disabled", "false"));
     button.textContent = "Собрать все книги";
     progress.hidden = true;
-    if (currentProject) runHistoryCache.delete(currentProject.id);
-    if (currentView === "reports") void loadRunHistory(true);
     if (!keepOpen) window.setTimeout(() => { feedback.hidden = true; }, 6000);
   }
 }

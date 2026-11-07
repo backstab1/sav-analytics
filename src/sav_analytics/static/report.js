@@ -15,7 +15,7 @@ const pickerElement = document.querySelector("#picker");
 let pickerKind = null;
 // Preflight держится до следующей правки конфигурации: он читает данные
 // целиком, а ревизия меняется только при записи.
-let preflightCache = { revision: null, report: null };
+let preflightCache = { projectId: null, revision: null, report: null };
 // Разбор готового веса по переменной: тот же endpoint, что и в листе настроек.
 const readyWeightCache = new Map();
 
@@ -53,7 +53,7 @@ function reportPropRow({ key, title, value, off, meta, picker, hint = "", action
   const text = `<strong class="${off ? "off" : ""}">${value}</strong><small>${meta}</small>`;
   const valueMarkup = picker
     ? `<button type="button" class="prop-val" data-picker="${picker}"${hintAttribute}
-        aria-haspopup="dialog" aria-expanded="false">${text}</button>`
+        >${text}</button>`
     : `<span class="prop-val"${hintAttribute}>${text}</span>`;
   return `<div class="prop" data-block="${key}">
     <span class="prop-key">${escapeHtml(title)}</span>
@@ -90,7 +90,7 @@ function reportColumnsRow() {
     block.label || block.sources.map(bannerSourceLabel).join(" → ")
   ).join(", ");
   return reportPropRow({
-    key: "banner", title: "Разбивка", picker: "banner",
+    key: "banner", title: "Шапка", picker: "banner",
     value: banner ? escapeHtml(banner.name) : "Только Total",
     off: !banner,
     meta: banner
@@ -99,7 +99,7 @@ function reportColumnsRow() {
     hint: blocks,
     action: banner
       ? `<button type="button" class="prop-act" data-edit="banner" data-id="${escapeAttribute(banner.id)}">Изменить</button>`
-      : '<button type="button" class="prop-act" data-new="banner">Добавить разбивку</button>',
+      : '<button type="button" class="prop-act" data-new="banner">Создать шапку</button>',
   });
 }
 
@@ -151,7 +151,7 @@ function reportWeightRow(settings) {
     const diagnostics = readyWeightCache.get(ready)?.diagnostics;
     meta = diagnostics
       ? `Готовый из массива · эфф. база <b>${formatWeightNumber(diagnostics.effective_base)}</b> · DEFF <b>${formatWeightNumber(diagnostics.design_effect)}</b>`
-      : "Готовый из массива · разбор распределения <b>считается…</b>";
+      : "Готовый из массива · диагностика доступна в настройках веса";
   }
   return reportPropRow({
     key: "weight", title: "Вес", picker: "weight",
@@ -252,11 +252,7 @@ function reportMetricsTab(settings) {
         "Корректирует alpha на число сравнений внутри блока")
       + statToggle("overall", "Общие тесты", settings.overall_tests,
         "Хи-квадрат для распределений и Welch ANOVA для средних по каждому блоку баннера"))
-    + row("Уровень доверия", statSegment("confidence", [
-      { value: "0.9", label: "90%" },
-      { value: "0.95", label: "95%" },
-      { value: "0.99", label: "99%" },
-    ], String(settings.confidence_level), "Уровень доверия")
+    + row("Уровень доверия", `<label class="stat-number"><input id="stat-confidence" aria-label="Уровень доверия, процентов" type="number" min="0.1" max="99.9" step="0.1" value="${Number((settings.confidence_level * 100).toFixed(4))}" /><span>%</span></label>`
       + '<span class="sf-sub">второй</span>'
       + statSegment("secondary", [
         { value: "", label: "Нет" },
@@ -298,87 +294,114 @@ function reportMetricsTab(settings) {
         "Полный протокол теста в примечании к ячейке; книга заметно тяжелее")
       + statToggle("skip-reasons", "Причины пропуска", settings.note_skip_reasons,
         "Только у ячеек, где тест не выполнялся: почему. Легче полного протокола"));
-  return `<div class="rep-metrics" id="stat-panel">
+  return `<div class="task-intro"><h2>Показатели и оформление</h2><p>Настройки действуют на выбранный отчёт. Изменения сохраняются кнопкой «Применить».</p></div><div class="rep-metrics" id="stat-panel">
     <div class="rep-metrics-col">
       ${statGroup("significance", "Значимость различий", significance)}
       ${statGroup("format", "Формат чисел", format)}
     </div>
     <div class="rep-metrics-col">
       ${statGroup("rows", "Строки в таблицах", `${rows}<p class="stat-hint muted">База выводится всегда, NPS и CSAT — полностью.</p>`)}
-      ${statGroup("extras", "Рядом с долями", extras)}
+      <details class="task-details"><summary>Дополнительные показатели и примечания</summary>${statGroup("extras", "Рядом с долями", extras)}</details>
+      <details class="task-details"><summary>Дополнительные файлы и листы</summary>${reportSheetsRow(settings)}</details>
     </div>
-  </div>`;
+  </div>${reportApplyBar()}`;
 }
 
 // Вкладка «Веса, баннеры, фильтры»: слева свойства книги строками, справа
 // прежние сборки — что из этих настроек уже выходило.
 function reportSetupTab(settings) {
-  return `<div class="rep-setup">
+  return `<div class="task-intro"><h2>Подготовка отчёта</h2><p>Проверьте вопросы, выберите шапку и настройте показатели. Фильтр и вес — при необходимости.</p></div><div class="rep-steps" aria-label="Порядок подготовки"><button type="button" data-goto="data"><b>1</b> Проверить данные</button><button type="button" data-report-go="banners"><b>2</b> Выбрать шапку</button><button type="button" data-report-go="metrics"><b>3</b> Настроить показатели</button><button type="button" data-report-go="preview"><b>4</b> Проверить результат</button></div><div class="rep-setup">
     <section class="col rep-props" aria-label="Что войдёт в книгу">
       ${[
         reportContentRow(),
         reportColumnsRow(),
         reportBaseRow(),
         reportWeightRow(settings),
-        reportSheetsRow(settings),
       ].join("")}
     </section>
-    <aside class="col rep-side">
-      <section class="rep-side-block">
-        <div class="col-head"><h3>История сборок</h3><span class="col-note">каждая скачивается снова</span></div>
-        <div id="report-runs" class="runs-list rep-scroll"><p class="runs-empty">Загружаем…</p></div>
-      </section>
-    </aside>
   </div>`;
 }
 
 // Выбранная вкладка помнится в браузере: аналитик обычно настраивает
 // одно, а потом долго правит другое.
 const REPORT_TAB_KEY = "sav-analytics:report-tab";
+const REPORT_TABS = ["setup", "banners", "filters", "weights", "metrics", "preview"];
 let reportTab = "setup";
 try {
-  if (localStorage.getItem(REPORT_TAB_KEY) === "metrics") reportTab = "metrics";
+  const saved = localStorage.getItem(REPORT_TAB_KEY);
+  if (REPORT_TABS.includes(saved)) reportTab = saved;
 } catch {
   // Без хранилища вкладка открывается первой.
 }
 
 function setReportTab(tab) {
-  reportTab = tab === "metrics" ? "metrics" : "setup";
+  if (!REPORT_TABS.includes(tab)) return false;
+  if (tab === reportTab) return true;
+  if (tab !== reportTab && !confirmDiscard(openInspectorPanel())) return false;
+  reportTab = tab;
   try {
     localStorage.setItem(REPORT_TAB_KEY, reportTab);
   } catch {
     // см. выше
   }
   // Редактор баннера, фильтра или веса относится к первой вкладке.
-  if (reportTab === "metrics") closeAllInspectors();
+  closeAllInspectors();
   renderReportBlocks();
+  if (reportTab === "setup") void loadReportPreflight();
+  writeRoute();
+  return true;
 }
 
 document.querySelector("#report-tabs").addEventListener("click", event => {
   const tab = event.target.closest("[data-report-tab]");
-  if (tab && tab.dataset.reportTab !== reportTab) setReportTab(tab.dataset.reportTab);
+  if (!tab) return;
+  if (currentView !== "reports") setView("reports");
+  if (currentView === "reports" && tab.dataset.reportTab !== reportTab) setReportTab(tab.dataset.reportTab);
+});
+
+document.querySelector("#report-tabs").addEventListener("keydown", event => {
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  const buttons = [...event.currentTarget.querySelectorAll("[data-report-tab]")];
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+    : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+  if (currentView !== "reports") setView("reports");
+  if (currentView !== "reports") return;
+  if (setReportTab(buttons[next].dataset.reportTab)) buttons[next].focus();
 });
 
 function renderReportTabs() {
   document.querySelectorAll("#report-tabs [data-report-tab]").forEach(button => {
-    const active = button.dataset.reportTab === reportTab;
+    const active = currentView === "reports" && button.dataset.reportTab === reportTab;
     button.classList.toggle("on", active);
     button.setAttribute("aria-selected", String(active));
-    button.tabIndex = active ? 0 : -1;
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+    button.tabIndex = active || (currentView !== "reports" && button.dataset.reportTab === "setup") ? 0 : -1;
   });
+  syncReportNavigation();
 }
 
 function renderReportBlocks() {
   const container = document.querySelector("#entity-list");
-  const settings = configuredReportSettings();
+  const settings = reportEditingSettings();
   container.className = `entity-list report-blocks report-tab-${reportTab}`;
+  container.setAttribute("role", "tabpanel");
+  container.setAttribute("aria-labelledby", `report-tab-${reportTab}`);
+  document.querySelector(".canvas").dataset.reportTask = reportTab;
   renderReportTabs();
   if (reportTab === "metrics") {
     container.innerHTML = reportMetricsTab(settings);
-  } else {
+  } else if (reportTab === "setup") {
     container.innerHTML = reportSetupTab(settings);
-    void loadRunHistory();
+  } else if (reportTab === "preview") {
+    container.innerHTML = reportPreviewTab();
+  } else {
+    container.innerHTML = reportEntitiesTab(reportTab);
   }
+  restoreReportDetails();
   const activeBanner = configuredBanners().find(item => item.id === selectedReportBannerId());
   const included = configuredQuestions().filter(question => question.included_in_report).length;
   const columns = activeBanner ? reportBannerColumnCount(activeBanner) : 1;
@@ -388,8 +411,7 @@ function renderReportBlocks() {
   // Презентация собирается вместе с книгой, только если она включена.
   document.querySelector("#launch-presentation").hidden = !settings.presentation;
   const filters = configuredFilters();
-  if (filters.length) void hydrateFilterCards(filters);
-  if (settings.weight_variable) void hydrateReadyWeight(settings.weight_variable);
+  if (reportTab === "filters" && filters.length) void hydrateFilterCards(filters);
 }
 
 // Разбор готового веса нужен блоку так же, как листу настроек: аналитик
@@ -510,7 +532,7 @@ function statPatch(name, value) {
     const [group, metric] = name.split(":");
     const key = `${group}_metrics`;
     const options = group === "ranking" ? rankingMetricOptions : group === "scale" ? scaleMetricOptions : numericMetricOptions;
-    const chosen = new Set(configuredReportSettings()[key]);
+    const chosen = new Set(reportEditingSettings()[key]);
     if (value === "on") chosen.add(metric);
     else chosen.delete(metric);
     if (!chosen.size) {
@@ -525,7 +547,7 @@ function statPatch(name, value) {
     return value === "control"
       ? {
         wave_comparison: "control",
-        wave_control_value: configuredReportSettings().wave_control_value ?? firstWaveValue(),
+        wave_control_value: reportEditingSettings().wave_control_value ?? firstWaveValue(),
       }
       : { wave_comparison: value };
   }
@@ -544,16 +566,15 @@ function flashSaved() {
 }
 
 async function applyStatSetting(partial) {
-  try {
-    await patchReportSettings(partial);
-    flashSaved();
-  } catch (error) {
-    alert(error.message);
-    renderReportBlocks();
-  }
+  stageReportSettings(partial);
 }
 
 document.querySelector("#entity-list").addEventListener("change", event => {
+  const confidence = event.target.closest("#stat-confidence");
+  if (confidence) {
+    if (confidence.reportValidity()) void applyStatSetting({ confidence_level: Number(confidence.value) / 100 });
+    return;
+  }
   const base = event.target.closest("#stat-minimum-base");
   if (base) {
     const value = Math.min(100000, Math.max(1, Math.round(Number(base.value) || 30)));
@@ -747,7 +768,7 @@ function renderWeightAssessment(assessment) {
     [diagnostics.effective_base, "Эффективная база"], [diagnostics.design_effect, "Design effect"],
   ];
   const grid = `<dl class="diag-grid">${metrics.map(([value, label]) => `<div><dt>${escapeHtml(label)}</dt><dd class="${assessment.usable && label === "Эффективная база" ? "ok" : ""}">${formatWeightNumber(value)}</dd></div>`).join("")}</dl>`;
-  return verdict + grid + notes;
+  return verdict + `<details class="task-details"><summary>Диагностика веса</summary>${grid}${notes}</details>`;
 }
 
 /* ---------------- Вес отчёта: поля ---------------- */
