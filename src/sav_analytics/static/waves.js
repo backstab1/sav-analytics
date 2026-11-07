@@ -141,6 +141,8 @@ function toggleWaveMenu(open) {
 }
 
 async function setWaveView(mode, value = null) {
+  if (!confirmDiscard(openInspectorPanel())) return;
+  closeAllInspectors();
   try {
     currentProject = await api(`/api/projects/${currentProject.id}/waves/view`, {
       method: "PUT",

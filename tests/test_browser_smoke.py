@@ -129,14 +129,24 @@ def _open_project(page: Page, base_url: str, source: Path) -> None:
 
 def _open_view(page: Page, view: str) -> None:
     page.click(f".tabs button[data-view='{view}']")
+    if view == "reports":
+        _open_report_tab(page, "setup")
 
 
 def _open_report_tab(page: Page, tab: str) -> None:
     """Открыть вкладку «Ручного отчёта»: setup — веса, баннеры, фильтры;
     metrics — настройка показателей."""
     button = page.locator(f'#report-tabs [data-report-tab="{tab}"]')
+    if not button.is_visible():
+        page.click("#report-nav-toggle")
     expect(button).to_be_visible(timeout=UI_TIMEOUT)
     if button.get_attribute("aria-selected") != "true":
+        apply = page.locator("[data-report-apply]")
+        if apply.count() and apply.is_enabled():
+            apply.click()
+            expect(page.locator('.report-apply [role="status"]')).to_have_text(
+                "Настройки сохранены", timeout=UI_TIMEOUT
+            )
         button.click()
     expect(button).to_have_attribute("aria-selected", "true", timeout=UI_TIMEOUT)
 
@@ -267,9 +277,9 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
         "Правило сохранено", timeout=UI_TIMEOUT
     )
     # Сохранённое правило попадает в поповер выбора базы — бывший экран целиком.
-    page.click('[data-picker="filter"]')
-    expect(page.locator("#picker")).to_contain_text("Только женщины", timeout=UI_TIMEOUT)
-    page.keyboard.press("Escape")
+    page.click("#close-filter-editor")
+    expect(page.locator(".task-entities")).to_contain_text("Только женщины", timeout=UI_TIMEOUT)
+    _open_report_tab(page, "setup")
 
     # Баннер теперь описывает только колонки отчёта и создаётся из строки
     # «Колонки» того же раздела.
@@ -281,6 +291,7 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
     expect(page.locator("#banner-preview")).to_contain_text("Мужчина", timeout=UI_TIMEOUT)
     # Первый баннер становится баннером отчёта, и строка «Колонки» это показывает.
     page.click("#close-banner-editor")
+    _open_report_tab(page, "setup")
     expect(page.locator('[data-block="banner"]')).to_contain_text("Пол", timeout=UI_TIMEOUT)
 
     # Статистические параметры — на вкладке «Настройка показателей» и
@@ -311,10 +322,8 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
     workbook = _download_artifact(page, "#download-report", tmp_path / "topline.xlsx")
     audit = _download_artifact(page, "#download-statistics", tmp_path / "statistics.txt")
 
-    # Сборка попала в историю запусков и собрана по текущим настройкам.
-    expect(page.locator("#report-runs .run").first).to_contain_text(
-        "текущие настройки", timeout=UI_TIMEOUT
-    )
+    # История сборок пока убрана из интерфейса.
+    expect(page.locator("#report-runs")).to_have_count(0)
 
     # Скачалось именно то, что должно: настоящая книга и настоящий аудит.
     with ZipFile(workbook) as archive:
@@ -568,7 +577,7 @@ def test_cell_weight_is_built_from_combinations(
     _open_view(page, "reports")
 
     page.click('[data-picker="weight"]')
-    page.click('#picker [data-new="weight"]')
+    page.click('[data-new="weight"]')
     expect(page.locator("#weight-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.select_option("#weight-method", "cells")
     expect(page.locator("#weight-cells")).to_be_visible()
@@ -596,7 +605,7 @@ def test_greg_weight_projects_onto_the_population(
     _open_view(page, "reports")
 
     page.click('[data-picker="weight"]')
-    page.click('#picker [data-new="weight"]')
+    page.click('[data-new="weight"]')
     expect(page.locator("#weight-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.select_option("#weight-method", "greg")
     expect(page.locator("#weight-editor-kicker")).to_have_text("GREG · линейная калибровка")
@@ -697,7 +706,7 @@ def test_raking_dimension_can_be_a_saved_recoding(
     _open_view(page, "reports")
 
     page.click('[data-picker="weight"]')
-    page.click('#picker [data-new="weight"]')
+    page.click('[data-new="weight"]')
     expect(page.locator("#weight-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.locator(".weight-dimension-source").first.select_option(f"recoding:{recoding_id}")
     targets = page.locator(".weight-dimension").first.locator(".weight-target .lbl")
@@ -718,7 +727,7 @@ def test_weight_targets_round_trip_through_the_excel_template(
     _open_project(page, live_server, source)
     _open_view(page, "reports")
     page.click('[data-picker="weight"]')
-    page.click('#picker [data-new="weight"]')
+    page.click('[data-new="weight"]')
     expect(page.locator("#weight-editor")).to_be_visible(timeout=UI_TIMEOUT)
 
     with page.expect_download() as download:
@@ -1067,6 +1076,10 @@ def test_quick_setting_clicks_keep_both_values_when_responses_lag(
     expect(page.locator('[data-stat="scheme"][data-value="rest"]')).to_have_attribute(
         "aria-checked", "true", timeout=UI_TIMEOUT
     )
+    page.click("[data-report-apply]")
+    expect(page.locator('.report-apply [role="status"]')).to_have_text(
+        "Настройки сохранены", timeout=UI_TIMEOUT
+    )
     page.unroute("**/report-settings")
     page.reload()
     _open_view(page, "reports")
@@ -1092,6 +1105,7 @@ def test_top_bottom_size_renames_the_scale_toggles(
     expect(page.locator('[data-stat="scale:top2"]')).to_have_text("Top-3", timeout=UI_TIMEOUT)
     expect(page.locator('[data-stat="scale:bottom2"]')).to_have_text("Bottom-3")
 
+    page.get_by_text("Дополнительные показатели и примечания", exact=True).click()
     page.click('[data-stat="counts"]')
     expect(page.locator('[data-stat="counts"]')).to_have_attribute(
         "aria-pressed", "true", timeout=UI_TIMEOUT
@@ -1108,8 +1122,8 @@ def test_top_bottom_size_renames_the_scale_toggles(
     expect(page.locator('[data-stat="secondary"][data-value="0.9"]')).to_have_attribute(
         "aria-checked", "true", timeout=UI_TIMEOUT
     )
-    # Дополнительные листы выбираются в строке «Листы» первой вкладки.
-    _open_report_tab(page, "setup")
+    # Дополнительные листы — редкая настройка той же вкладки.
+    page.get_by_text("Дополнительные файлы и листы", exact=True).click()
     page.click('[data-block="sheets"] [data-stat="charts"]')
     expect(page.locator('[data-stat="charts"]')).to_have_attribute(
         "aria-pressed", "true", timeout=UI_TIMEOUT
@@ -2117,18 +2131,18 @@ def test_open_answers_are_coded_by_ai_and_by_hand(
             app.dependency_overrides.pop(dependency, None)
 
 
-def test_report_tabs_fit_one_screen_and_remember_the_choice(
+def test_report_tasks_have_separate_tabs_and_remember_the_choice(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
-    """«Ручной отчёт» — две вкладки, и ни одна не прокручивает страницу."""
+    """Задачи отчёта разделены, редкие параметры раскрываются по запросу."""
     source = tmp_path / "survey.sav"
     _write_survey(source)
     page.set_viewport_size({"width": 1280, "height": 720})
     _open_project(page, live_server, source)
     _open_view(page, "reports")
     _open_report_tab(page, "setup")
-    expect(page.locator('[data-block="sheets"] [data-stat="charts"]')).to_be_visible()
-    expect(page.locator("#report-runs")).to_be_visible()
+    expect(page.locator("#report-tabs [role=tab]")).to_have_count(6)
+    expect(page.locator("#report-runs")).to_be_hidden()
 
     # Редактор разбивки относится к первой вкладке и закрывается со сменой.
     page.click('[data-block="banner"] [data-new="banner"]')
@@ -2136,7 +2150,7 @@ def test_report_tabs_fit_one_screen_and_remember_the_choice(
     _open_report_tab(page, "metrics")
     expect(page.locator("#banner-name")).to_be_hidden()
     expect(page.locator('#stat-panel [data-stat="scheme"]').first).to_be_visible()
-    expect(page.locator('#stat-panel [data-stat="pvalues"]')).to_be_visible()
+    expect(page.locator('#stat-panel [data-stat="pvalues"]')).to_be_hidden()
 
     for tab in ("metrics", "setup"):
         _open_report_tab(page, tab)
@@ -2367,3 +2381,248 @@ def test_second_wave_is_mapped_and_stacked(page: Page, live_server: str, tmp_pat
     page.click("#wave-menu [data-wave-action='manage']")
     expect(page.locator("#waves-body [data-wave-label]")).to_have_count(2)
     expect(page.locator("#waves-body [data-wave-label]").nth(1)).to_have_value("Октябрь")
+
+
+def test_report_changes_wait_for_apply_and_survive_reload(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    _open_report_tab(page, "metrics")
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    base = f"{live_server}/api/projects/{project_id}"
+    previous = page.request.get(base).json()["configuration"]
+    writes: list[str] = []
+    page.on("request", lambda request: writes.append(request.url)
+            if request.method == "PUT" and request.url.endswith("/report-settings") else None)
+    page.click('[data-stat="scheme"][data-value="rest"]')
+    page.fill("#stat-confidence", "97.5")
+    page.locator("#stat-confidence").press("Tab")
+    page.click('[data-stat="scale-box"][data-value="3"]')
+    expect(page.locator("[data-report-apply]")).to_be_enabled()
+    assert not writes
+    assert page.request.get(base).json()["configuration"]["revision"] == previous["revision"]
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    _open_view(page, "data")
+    expect(page.locator('[data-report-tab="metrics"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#stat-confidence")).to_have_value("97.5")
+    # Повторный выбор той же вкладки не сбрасывает черновик.
+    page.locator('#report-tabs [data-report-tab="metrics"]').click()
+    expect(page.locator("#stat-confidence")).to_have_value("97.5")
+    page.click("[data-report-apply]")
+    expect(page.locator('.report-apply [role="status"]')).to_have_text(
+        "Настройки сохранены", timeout=UI_TIMEOUT
+    )
+    saved = page.request.get(base).json()["configuration"]["report_settings"]
+    assert saved["confidence_level"] == 0.975
+    assert saved["compare_to_total"] is True
+    assert saved["scale_box"] == 3
+    assert len(writes) == 1
+    page.reload()
+    expect(page.locator("#stat-confidence")).to_have_value("97.5", timeout=UI_TIMEOUT)
+
+
+def test_report_preview_is_requested_only_by_button(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    calls: list[str] = []
+    page.on("request", lambda request: calls.append(request.url)
+            if request.url.endswith("/tables/preview") else None)
+    _open_view(page, "reports")
+    _open_report_tab(page, "preview")
+    expect(page.locator("[data-report-preview]")).to_be_enabled()
+    assert not calls
+    page.select_option("#report-preview-question", "SEX")
+    assert not calls
+    page.click("[data-report-preview]")
+    expect(page.locator(".report-preview-table")).to_contain_text("Мужчина", timeout=UI_TIMEOUT)
+    expect(page.locator(".report-preview-table")).to_contain_text("Женщина")
+    assert len(calls) == 1
+    _open_report_tab(page, "weights")
+    _open_view(page, "data")
+    expect(page.locator("#table-body")).to_be_visible()
+    assert len(calls) == 1
+
+
+def test_saved_weight_does_not_apply_itself_to_report(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    _open_report_tab(page, "weights")
+    page.click('[data-new="weight"]')
+    page.fill("#weight-name", "Вес по полу")
+    page.click("#save-weight")
+    expect(page.locator("#weight-preview")).to_contain_text("пригоден", timeout=UI_TIMEOUT)
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    base = f"{live_server}/api/projects/{project_id}"
+    project = page.request.get(base).json()["configuration"]
+    assert len(project["calculated_weights"]) == 1
+    assert project["report_settings"]["calculated_weight_id"] is None
+    expect(page.locator("#weight-preview details")).not_to_have_attribute("open", "")
+    page.click("[data-apply-calculated-weight]")
+    expect(page.locator("#weight-preview")).to_contain_text("Используется", timeout=UI_TIMEOUT)
+    saved = page.request.get(base).json()["configuration"]
+    assert (
+        saved["report_settings"]["calculated_weight_id"]
+        == project["calculated_weights"][0]["id"]
+    )
+
+
+def test_workspace_layout_and_task_controls_at_responsive_sizes(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    artifacts = Path(__file__).resolve().parents[1] / "tmp" / "workspace-preview"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    for width, height in ((1440, 900), (1280, 720), (800, 900), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        _open_view(page, "data")
+        expect(page.locator("#table-body")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if width == 1440:
+            page.screenshot(path=str(artifacts / "data.png"), animations="disabled")
+        _open_view(page, "reports")
+        for tab in ("setup", "banners", "filters", "weights", "metrics", "preview"):
+            _open_report_tab(page, tab)
+            expect(page.locator("#entity-list")).to_be_visible()
+            expect(page.locator("#launch-report")).to_be_in_viewport()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if width == 1440:
+                page.screenshot(path=str(artifacts / f"report-{tab}.png"), animations="disabled")
+        _open_report_tab(page, "banners")
+        page.click('[data-new="banner"]')
+        expect(page.locator("#save-banner")).to_be_in_viewport()
+        page.click("#close-banner-editor")
+    for view in ("analysis", "text", "aireport"):
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_view(page, view)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(artifacts / f"{view}.png"), animations="disabled")
+    assert not errors
+
+
+def test_report_banner_selection_requires_apply(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    _open_report_tab(page, "banners")
+    page.click('[data-new="banner"]')
+    page.fill("#banner-name", "Пол")
+    page.locator("#banner-block-list select").first.select_option("question:SEX")
+    page.click("#save-banner")
+    expect(page.locator("#banner-preview")).to_contain_text("Мужчина", timeout=UI_TIMEOUT)
+    page.click("#close-banner-editor")
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    base = f"{live_server}/api/projects/{project_id}"
+    banner = page.request.get(base).json()["configuration"]["report_banner_id"]
+    assert banner
+    page.check('[data-report-selection="banner"][value=""]')
+    expect(page.locator("[data-report-apply]")).to_be_enabled()
+    assert page.request.get(base).json()["configuration"]["report_banner_id"] == banner
+    page.click("[data-report-apply]")
+    expect(page.locator('.report-apply [role="status"]')).to_have_text(
+        "Настройки сохранены", timeout=UI_TIMEOUT
+    )
+    assert page.request.get(base).json()["configuration"]["report_banner_id"] is None
+
+
+def test_project_settings_navigation_is_hierarchical_and_collapsible(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    assert page.locator("#section-nav button[data-view]").evaluate_all(
+        "buttons => buttons.map(button => button.dataset.view)"
+    ) == ["data", "tables", "analysis", "reports", "aireport", "text"]
+    expect(page.locator(".rail-cap-ai")).to_have_text("ИИ инструменты")
+    expect(page.locator('[data-view="text"]')).to_have_text("Открытые вопросы")
+    expect(page.locator(".rail-branch #report-tabs")).to_have_count(1)
+    expect(page.locator(".pane-bar #report-tabs")).to_have_count(0)
+    _open_view(page, "reports")
+    _open_report_tab(page, "metrics")
+    expect(page.locator("#section-title")).to_have_text("Настройка проекта")
+    page.click('[data-stat="scheme"][data-value="rest"]')
+    page.click("#report-nav-toggle")
+    expect(page.locator("#report-tabs")).to_be_hidden()
+    expect(page.locator("#report-nav-current")).to_have_text("Показатели")
+    expect(page.locator("[data-report-apply]")).to_be_enabled()
+    page.click("#report-nav-toggle")
+    expect(page.locator('[data-report-tab="metrics"]')).to_have_attribute(
+        "aria-current", "page"
+    )
+    page.click("[data-report-reset]")
+    page.click("#report-nav-toggle")
+    page.reload()
+    expect(page.locator("#section-title")).to_have_text("Настройка проекта")
+    expect(page.locator("#report-nav-toggle")).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#report-runs")).to_have_count(0)
+    assert not any("/reports/history" in url for url in requests)
+
+
+def test_project_windows_visual_review_except_tables(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    artifacts = Path(__file__).resolve().parents[1] / "tmp" / "window-review"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def capture(name: str) -> None:
+        page.screenshot(path=str(artifacts / f"{name}.png"), animations="disabled")
+
+    page.click('#table-body tr[data-code="SEX"] .question-cell')
+    expect(page.locator("#question-editor")).to_be_visible()
+    capture("question")
+    page.click("#close-editor")
+    for kind in ("conditions", "grouping", "formula", "segments"):
+        page.click("#new-variable")
+        option = page.locator(f'.insp:not([hidden]) [data-variable-kind="{kind}"]')
+        expect(option).to_be_visible()
+        option.click()
+        expect(page.locator(".insp:not([hidden])")).to_be_visible()
+        capture(f"variable-{kind}")
+        page.keyboard.press("Escape")
+    _open_view(page, "reports")
+    for tab, kind in (("banners", "banner"), ("filters", "filter"), ("weights", "weight")):
+        _open_report_tab(page, tab)
+        page.click(f'[data-new="{kind}"]')
+        expect(page.locator(f"#{kind}-editor")).to_be_visible()
+        capture(kind)
+        page.click(f"#close-{kind}-editor")
+    page.click('[data-open-sheet="report-settings"]')
+    expect(page.locator("#report-settings-form")).to_be_visible()
+    capture("ready-weight")
+    page.keyboard.press("Escape")
+    _open_view(page, "analysis")
+    for tool in ("variable", "association", "models", "turf", "van-westendorp", "gabor-granger"):
+        _open_analysis_tool(page, tool)
+        capture(f"analysis-{tool}")
+    page.keyboard.press("Escape")
+    for view in ("text", "aireport"):
+        _open_view(page, view)
+        capture(view)
+    _open_view(page, "data")
+    capture("data")
+    assert not errors

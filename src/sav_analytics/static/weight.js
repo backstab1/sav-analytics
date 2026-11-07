@@ -426,7 +426,10 @@ function renderWeightPreview(preview) {
   const projection = preview.projection
     ? `<p class="weight-start-note">Проекция на генсовокупность <b>${formatWeightNumber(preview.projection.population_size)}</b>${preview.projection.per_wave ? " у каждой волны" : ""}: сумма весов равна численности. Минимум, максимум и среднее выше — до проекции.</p>`
     : "";
-  return metricGrid + projection + own + start + waves + cells + distributions;
+  const table = `<div class="report-preview-scroll"><table class="report-preview-table"><thead><tr><th>Категория</th><th>До, %</th><th>Цель, %</th><th>После, %</th></tr></thead><tbody>${preview.distributions.map(dimension => `<tr class="preview-question"><th colspan="4">${escapeHtml(dimension.label)}</th></tr>${dimension.categories.map(category => `<tr><th>${escapeHtml(category.label)}</th><td>${formatWeightPercent(category.before_percent)}</td><td>${formatWeightPercent(category.target_percent)}</td><td>${formatWeightPercent(category.after_percent)}</td></tr>`).join("")}`).join("")}</tbody></table></div>`;
+  const active = configuredReportSettings().calculated_weight_id === currentWeightId;
+  return `<p class="weight-ok">Вес рассчитан и пригоден к использованию.</p>${active ? '<p class="muted">Используется в выбранном отчёте.</p>' : '<button type="button" data-apply-calculated-weight>Применить к этому отчёту</button>'}
+    <details class="task-details"><summary>Распределения и диагностика</summary>${table}${metricGrid}${projection}${own}${start}${waves}${cells}${distributions}</details>`;
 }
 
 // Доли в разборе — с одним знаком и запятой, как числа диагностики выше:
@@ -550,20 +553,22 @@ document.querySelector("#weight-form").addEventListener("submit", async event =>
       currentWeightId = configuredWeights().find(item => item.name === payload.name)?.id;
     }
     markInspectorClean(weightEditor);
-    // Новый вес в отчёте без веса сразу становится весом отчёта: его ради
-    // этого и считали. Уже выбранный вес новый расчёт не подменяет.
-    const settings = configuredReportSettings();
-    const adopt = created && currentWeightId && !settings.weight_variable && !settings.calculated_weight_id;
-    if (adopt) await assignReportWeight(`calculated:${currentWeightId}`);
-    else renderProject();
+    // Расчёт сохраняет проектный вес. Назначение конкретной книге — отдельно.
+    renderProject();
     openWeight(currentWeightId);
     await loadWeightPreview();
-    showToast(adopt ? "Вес рассчитан и применён к отчёту" : "Вес рассчитан и сохранён");
+    showToast("Вес рассчитан и сохранён. Применение к отчёту — отдельно.");
   } catch (error) {
     showError(weightError, error);
   } finally {
     setBusy(saveButton, false, "Рассчитать и сохранить");
   }
+});
+
+document.querySelector("#weight-preview").addEventListener("click", async event => {
+  if (!event.target.closest("[data-apply-calculated-weight]")) return;
+  await assignReportWeight(`calculated:${currentWeightId}`);
+  await loadWeightPreview();
 });
 
 // Лист «Вес отчёта»: кнопка расчёта закрывает лист и открывает редактор.

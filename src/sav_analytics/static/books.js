@@ -76,6 +76,8 @@ async function bookRequest(path, method, body) {
 }
 
 async function bookAction(run) {
+  if (!confirmDiscard(openInspectorPanel())) return;
+  closeAllInspectors();
   bookError.hidden = true;
   try {
     const project = await run();

@@ -304,6 +304,7 @@ function openBanner(bannerId = null) {
   const banner = bannerId ? configuredBanners().find(item => item.id === bannerId) : null;
   setHeadingText(document.querySelector("#banner-editor-title"), banner?.name || "Новый баннер");
   document.querySelector("#banner-name").value = banner?.name || `Баннер ${configuredBanners().length + 1}`;
+  document.querySelector("#save-banner").textContent = banner ? "Сохранить" : "Сохранить и использовать";
   const list = document.querySelector("#banner-block-list");
   list.innerHTML = "";
   if (banner) banner.blocks.forEach(block => addBannerBlock(block));

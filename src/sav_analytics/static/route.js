@@ -11,7 +11,7 @@ let applyingRoute = false;
 function currentRoute() {
   if (!document.querySelector("#screen-home").hidden) return "#/home";
   if (currentProject && !document.querySelector("#workspace").hidden) {
-    return `#/projects/${currentProject.id}/${currentView}`;
+    return `#/projects/${currentProject.id}/${currentView}${currentView === "reports" ? `/${reportTab}` : ""}`;
   }
   return "#/";
 }
@@ -42,7 +42,7 @@ function restoreStartRoute() {
 }
 
 async function applyRoute() {
-  const match = location.hash.match(/^#\/projects\/([0-9a-f-]{36})(?:\/([a-z]+))?$/);
+  const match = location.hash.match(/^#\/projects\/([0-9a-f-]{36})(?:\/([a-z]+))?(?:\/([a-z]+))?$/);
   applyingRoute = true;
   try {
     if (location.hash === "#/home") {
@@ -55,12 +55,22 @@ async function applyRoute() {
       return;
     }
     const view = SECTION_VIEWS.includes(match[2]) ? match[2] : "data";
+    const tab = view === "reports" && REPORT_TABS.includes(match[3]) ? match[3] : null;
     if (currentProject?.id === match[1]) {
       if (currentView !== view) setView(view);
+      if (currentView === view && tab && reportTab !== tab) {
+        if (!setReportTab(tab)) history.replaceState(null, "", currentRoute());
+      }
       return;
     }
     try {
-      showProject(await api(`/api/projects/${match[1]}`), view);
+      if (!confirmDiscard(openInspectorPanel())) {
+        history.replaceState(null, "", currentRoute());
+        return;
+      }
+      const project = await api(`/api/projects/${match[1]}`);
+      if (tab) reportTab = tab;
+      showProject(project, view);
     } catch (error) {
       history.replaceState(null, "", "#/");
       try { localStorage.removeItem(LAST_ROUTE_KEY); } catch { /* нечего чистить */ }
