@@ -1978,7 +1978,56 @@ def test_selected_questions_move_as_a_block_and_the_move_can_be_undone(
     ) == ["A", "B", "C"]
 
 
-def test_nested_brand_block_is_saved_collapsed_and_removed(
+def test_nested_block_accepts_q20_q36_multiple_groups(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    codes = [f"Q{n}" for n in range(20, 37) if n not in {26, 34}]
+    names = [f"{code}_{item}" for code in codes for item in range(1, 24)]
+    source = tmp_path / "multiple.sav"
+    pyreadstat.write_sav(
+        pd.DataFrame({name: [1, 0, 1, 0] for name in names}), source,
+        column_labels={name: f"{name.split('_')[0]}: Пункт {name.split('_')[1]}" for name in names},
+        variable_value_labels={name: {0: "Нет", 1: "Да"} for name in names},
+    )
+    _open_project(page, live_server, source)
+    expect(page.locator("#table-body tr[data-code]")).to_have_count(15)
+    page.check("#select-all-questions")
+    page.select_option("#bulk-group", label="Аналитический блок вопросов")
+    expect(page.locator("#nested-heading")).to_have_text("Аналитический блок вопросов")
+    expect(page.locator("[data-nested-brand]")).to_have_count(15)
+    assert all(page.locator("[data-nested-brand]").nth(i).input_value() for i in range(15))
+    page.fill("#nested-title", "Блок Q20–Q36")
+    page.click("#nested-save")
+    expect(page.locator(".nested-block-heading")).to_contain_text("Блок Q20–Q36")
+    expect(page.locator("#table-body tr[data-code]:visible")).to_have_count(0)
+    expect(page.locator("[data-block-toggle]")).to_have_attribute("aria-expanded", "false")
+    page.click("[data-block-toggle]")
+    expect(page.locator("#table-body tr[data-code]:visible")).to_have_count(15)
+    page.reload()
+    expect(page.locator("#table-body tr[data-code]:visible")).to_have_count(0)
+    assert page.locator(".nested-block-bar small").bounding_box()["width"] > 100
+    assert page.locator(".nested-block-heading").bounding_box()["height"] < 80
+    page.screenshot(path=str(tmp_path / "collapsed-data.png"))
+    page.click("[data-analyze-block]")
+    expect(page.locator(".bld-live .bld-qrow")).to_have_count(1, timeout=UI_TIMEOUT)
+    expect(page.locator(".bld-live thead tr").nth(1).locator("th")).to_have_count(16)
+    expect(page.locator(".bld-live tbody tr")).to_have_count(24)
+    expect(page.locator("[data-block-codes]")).to_be_checked()
+    page.screenshot(path=str(tmp_path / "consolidated-table.png"))
+    page.click('.tabs button[data-view="data"]')
+    page.click("[data-unnest]")
+    expect(page.locator(".nested-block-heading")).to_have_count(0)
+    page.click("#undo-change")
+    expect(page.locator(".nested-block-heading")).to_have_count(1)
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    saved = page.request.get(f"{live_server}/api/projects/{project_id}").json()
+    questions = saved["configuration"]["questions"]
+    assert len(questions) == 15
+    assert all(q["question_type"] == "multiple_choice_dichotomy" for q in questions)
+    assert sum(len(q["source_variables"]) for q in questions) == 345
+
+
+def test_incompatible_block_shows_reason_and_cannot_be_saved(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
     source = tmp_path / "survey.sav"
@@ -1988,23 +2037,13 @@ def test_nested_brand_block_is_saved_collapsed_and_removed(
         page.check(f"tr[data-code='{code}'] .select-question")
     page.select_option("#bulk-group", "nested")
     expect(page.locator("#nested-dialog")).to_be_visible()
-    page.fill("#nested-title", "Качество услуг")
-    page.fill('[data-nested-brand="AGE"]', "Delko")
-    page.fill('[data-nested-brand="SCORE"]', "КИТ")
-    page.click("#nested-save")
-    expect(page.locator(".nested-block-heading")).to_contain_text("Качество услуг")
-    expect(page.locator(".nested-brand-heading")).to_have_count(2)
-    page.locator("[data-nest-toggle]").first.click()
-    expect(page.locator("tr[data-code='AGE']")).to_be_hidden()
-    page.locator("[data-nest-toggle]").first.click()
-    expect(page.locator("tr[data-code='AGE']")).to_be_visible()
-    page.reload()
-    expect(page.locator(".nested-brand-heading")).to_have_count(2)
-    page.click("[data-unnest]")
-    expect(page.locator(".nested-brand-heading")).to_have_count(0)
-    expect(page.locator("#table-body tr[data-code]")).to_have_count(5)
-    page.click("#undo-change")
-    expect(page.locator(".nested-brand-heading")).to_have_count(2)
+    expect(page.locator("#nested-status")).to_contain_text(
+        "Объединение невозможно", timeout=UI_TIMEOUT
+    )
+    expect(page.locator("#nested-status")).to_contain_text("разные виды ответа")
+    expect(page.locator("#nested-save")).to_be_disabled()
+    page.click("#nested-cancel")
+    expect(page.locator(".nested-block-heading")).to_have_count(0)
 
 
 def test_drag_moves_selected_questions_in_one_undo_step(

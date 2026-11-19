@@ -17,7 +17,7 @@ from .core.report import build_topline_artifacts
 from .core.report_books import active_book_name
 from .repository import ProjectRepository
 
-REPORT_CACHE_VERSION = 8
+REPORT_CACHE_VERSION = 9
 
 #: Части конфигурации, от которых книга не зависит. Ревизия и время правки
 #: меняются при любой правке проекта, а остальное — настройки других книг,

@@ -6,7 +6,7 @@
     <title>sav-analytics</title>
     <link rel="stylesheet" href="/fonts.css?v=20261010-p4" />
     <link rel="stylesheet" href="/auth.css?v=20261016-ui" />
-    <link rel="stylesheet" href="/styles.css?v=20261119-nested" />
+    <link rel="stylesheet" href="/styles.css?v=20261119-analysis" />
     <link rel="stylesheet" href="/workspace.css?v=20261105" />
   </head>
   <body>
@@ -448,7 +448,7 @@
                         <option value="multiple_choice_dichotomy">Множественный — дихотомии</option>
                         <option value="multiple_choice_categorical">Множественный — коды в слотах</option>
                         <option value="matrix">Матрица шкал</option>
-                        <option value="nested">Бренд → характеристики</option>
+                        <option value="nested">Аналитический блок вопросов</option>
                         <option value="ranking:rank_per_item">Ранжирование — место у объекта</option>
                         <option value="ranking:item_per_rank">Ранжирование — объект на месте</option>
                       </select>
@@ -1322,10 +1322,10 @@
     </dialog>
 
     <dialog id="nested-dialog" class="conflict-dialog" aria-labelledby="nested-heading">
-      <form id="nested-form"><h3 id="nested-heading">Бренд → характеристики</h3>
-        <p>Матрицы и одиночные вопросы сохранят свои шкалы, базы и настройки. Укажите бренд для каждого вопроса.</p>
+      <form id="nested-form"><h3 id="nested-heading">Аналитический блок вопросов</h3>
+        <p>Общие ответы — строки, вопросы — столбцы. Исходные типы, базы и настройки сохраняются. Подписи столбцов можно изменить.</p>
         <label class="f">Название блока<input id="nested-title" maxlength="500" required /></label>
-        <div id="nested-brand-fields"></div><p id="nested-error" class="error" hidden></p>
+        <p id="nested-status" role="status"></p><div id="nested-brand-fields"></div><p id="nested-error" class="error" hidden></p>
         <div class="conflict-actions"><button id="nested-save" type="submit">Создать блок</button><button id="nested-cancel" type="button" class="secondary">Отмена</button></div>
       </form>
     </dialog>
@@ -1344,14 +1344,14 @@
     </dialog>
     <script src="/auth.js?v=20261015-account" defer></script>
     <script src="/util.js?v=20261001-uiux" defer></script>
-    <script src="/tables.js?v=20261010-counts" defer></script>
+    <script src="/tables.js?v=20261119-analysis" defer></script>
     <script src="/shell.js?v=20261006-menus" defer></script>
-    <script src="/app.js?v=20261119-nested" defer></script>
+    <script src="/app.js?v=20261119-analysis" defer></script>
     <script src="/route.js?v=20261015-account" defer></script>
     <script src="/source.js?v=20260930-question-tune" defer></script>
     <script src="/library.js?v=20261016-ui" defer></script>
     <script src="/bulk.js?v=20261119-nested" defer></script>
-    <script src="/nested-questions.js?v=20261119" defer></script>
+    <script src="/nested-questions.js?v=20261119-analysis" defer></script>
     <script src="/question-order.js?v=20261106" defer></script>
     <script src="/question.js?v=20261001-uiux" defer></script>
     <script src="/recode.js?v=20261001-uiux" defer></script>

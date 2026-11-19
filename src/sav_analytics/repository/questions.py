@@ -36,9 +36,16 @@ class QuestionEditing(ProjectStore):
 
     def nest_questions(self, project_id: UUID, label: str, brands: dict[str, str]) -> dict:
         project = self.get(project_id)
+        selected = [q for q in project["configuration"]["questions"] if q["code"] in brands]
+        if len(selected) != len(brands):
+            raise InvalidUploadError("Один из вопросов не найден.")
+        sources = list(dict.fromkeys(name for q in selected for name in q["source_variables"]))
+        frame = read_project_frame(self.source_path(project_id), project, sources, all_waves=True)
         try:
             project["configuration"]["questions"] = nest_questions(
                 project["configuration"]["questions"], label, brands,
+                {v["name"]: v for v in project["inspection"]["variables"]},
+                frame,
             )
         except ValueError as exc:
             raise InvalidUploadError(str(exc)) from exc

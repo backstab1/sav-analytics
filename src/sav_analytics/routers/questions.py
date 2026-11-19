@@ -19,7 +19,9 @@ from ..api_schemas import (
     QuestionUpdate,
     UnnestQuestionsRequest,
 )
+from ..core.block_analysis import assess_block, selection_issues
 from ..core.configuration_integrity import ConfigurationIntegrityError
+from ..core.formulas import read_project_frame
 from ..core.not_applicable import suggest_not_applicable_codes
 from ..core.topline import ToplineError, calculate_preview
 from ..repository import InvalidUploadError, ProjectNotFoundError, ProjectRepository
@@ -85,6 +87,30 @@ def update_questions(
         raise HTTPException(status_code=404, detail="Проект или вопрос не найден.") from exc
     except InvalidUploadError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/nest/check")
+def check_nested_questions(
+    project_id: UUID, request: NestedQuestionsRequest,
+    repository: Annotated[ProjectRepository, Depends(get_repository)],
+) -> dict:
+    try:
+        project = repository.get(project_id)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+    selected = [q for q in project["configuration"]["questions"] if q["code"] in request.brands]
+    if len(selected) != len(request.brands):
+        raise HTTPException(status_code=422, detail="Один из вопросов не найден.")
+    sources = list(dict.fromkeys(name for q in selected for name in q["source_variables"]))
+    frame = read_project_frame(repository.source_path(project_id), project, sources, all_waves=True)
+    assessment = assess_block(
+        selected, {v["name"]: v for v in project["inspection"]["variables"]}, frame
+    )
+    assessment["issues"].extend(
+        selection_issues(project["configuration"]["questions"], set(request.brands))
+    )
+    assessment["compatible"] = not assessment["issues"]
+    return assessment
 
 
 @router.post("/nest")
