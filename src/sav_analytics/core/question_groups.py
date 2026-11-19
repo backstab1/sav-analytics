@@ -54,6 +54,8 @@ def build_group(
         raise QuestionGroupError("Вопросы не найдены: " + ", ".join(missing) + ".")
     members = [item for item in questions if item["code"] in wanted]
     for member in members:
+        if member.get("nested_group"):
+            raise QuestionGroupError("Сначала снимите вложенность блока брендов.")
         if len(member["source_variables"]) != 1:
             raise QuestionGroupError(
                 f"{member['code']} уже группа. Сначала разгруппируйте её."
@@ -143,6 +145,8 @@ def split_group(
                 "base_filter_id": None,
             }
         )
+        if group.get("nested_group"):
+            singles[-1]["nested_group"] = dict(group["nested_group"])
     return singles
 
 

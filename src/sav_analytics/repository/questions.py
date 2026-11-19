@@ -13,6 +13,7 @@ from ..core.configuration_integrity import (
 from ..core.formulas import (
     read_project_frame,
 )
+from ..core.nested_questions import nest_questions
 from ..core.not_applicable import NotApplicableConfirmationRequired, assess_not_applicable
 from ..core.question_groups import QuestionGroupError, build_group, split_group
 from ..core.questionnaire import apply_label_overrides, record_override, reordered
@@ -32,6 +33,25 @@ class QuestionEditing(ProjectStore):
     """Правка вопросов структуры: свойства, роли, «Не применимо», порядок
     и группы.
     """
+
+    def nest_questions(self, project_id: UUID, label: str, brands: dict[str, str]) -> dict:
+        project = self.get(project_id)
+        try:
+            project["configuration"]["questions"] = nest_questions(
+                project["configuration"]["questions"], label, brands,
+            )
+        except ValueError as exc:
+            raise InvalidUploadError(str(exc)) from exc
+        self._write_project(project_id, project)
+        return project
+
+    def unnest_questions(self, project_id: UUID, group_id: str) -> dict:
+        project = self.get(project_id)
+        for question in project["configuration"]["questions"]:
+            if (question.get("nested_group") or {}).get("id") == group_id:
+                question.pop("nested_group")
+        self._write_project(project_id, project)
+        return project
 
     def update_question(self, project_id: UUID, code: str, changes: dict) -> dict:
         project = self.get(project_id)

@@ -40,6 +40,11 @@ def _fresh_settings() -> Iterator[None]:
 
     get_settings.cache_clear()
     yield
+    # Each test owns its repository. Old maintenance loops otherwise keep
+    # polling removed repositories and compete with the next test's jobs.
+    from sav_analytics.jobs.dispatch import shutdown_background
+
+    shutdown_background()
     get_settings.cache_clear()
 
 

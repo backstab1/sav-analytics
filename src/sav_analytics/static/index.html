@@ -6,7 +6,7 @@
     <title>sav-analytics</title>
     <link rel="stylesheet" href="/fonts.css?v=20261010-p4" />
     <link rel="stylesheet" href="/auth.css?v=20261016-ui" />
-    <link rel="stylesheet" href="/styles.css?v=20261016-ui" />
+    <link rel="stylesheet" href="/styles.css?v=20261119-nested" />
     <link rel="stylesheet" href="/workspace.css?v=20261105" />
   </head>
   <body>
@@ -391,9 +391,9 @@
                        отдельности три пилюли перегружали ряд. -->
                   <label class="pill pill-select"><select id="logic-variables" aria-label="Логические переменные"></select></label>
 
-                  <div class="history-buttons" role="group" aria-label="История изменений" hidden>
-                    <button id="undo-change" class="pill history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">↶</button>
-                    <button id="redo-change" class="pill history-button" type="button" disabled aria-label="Вернуть" title="Вернуть (Ctrl+Shift+Z)">↷</button>
+                  <div class="history-buttons" role="group" aria-label="История изменений">
+                    <button id="undo-change" class="pill history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">↶ Отменить</button>
+                    <button id="redo-change" class="pill history-button" type="button" disabled aria-label="Вернуть" title="Вернуть (Ctrl+Shift+Z)">↷ Вернуть</button>
                   </div>
                 </div>
               </div>
@@ -413,7 +413,7 @@
                        разложены группами — состав отчёта, порядок, свойства. -->
                   <div id="bulk-bar" class="bulk-bar" role="toolbar" aria-label="Действия с выбранными вопросами" hidden>
                     <button type="button" class="bulk-clear" data-bulk="clear" aria-label="Снять выбор" title="Снять выбор">×</button>
-                    <b id="bulk-count"></b>
+                    <b id="bulk-count" aria-live="polite"></b>
                     <span class="bulk-group">
                       <button type="button" class="bulk-btn" data-bulk="include">В отчёт</button>
                       <button type="button" class="bulk-btn" data-bulk="exclude">Исключить</button>
@@ -448,6 +448,7 @@
                         <option value="multiple_choice_dichotomy">Множественный — дихотомии</option>
                         <option value="multiple_choice_categorical">Множественный — коды в слотах</option>
                         <option value="matrix">Матрица шкал</option>
+                        <option value="nested">Бренд → характеристики</option>
                         <option value="ranking:rank_per_item">Ранжирование — место у объекта</option>
                         <option value="ranking:item_per_rank">Ранжирование — объект на месте</option>
                       </select>
@@ -1320,6 +1321,14 @@
       </section>
     </dialog>
 
+    <dialog id="nested-dialog" class="conflict-dialog" aria-labelledby="nested-heading">
+      <form id="nested-form"><h3 id="nested-heading">Бренд → характеристики</h3>
+        <p>Матрицы и одиночные вопросы сохранят свои шкалы, базы и настройки. Укажите бренд для каждого вопроса.</p>
+        <label class="f">Название блока<input id="nested-title" maxlength="500" required /></label>
+        <div id="nested-brand-fields"></div><p id="nested-error" class="error" hidden></p>
+        <div class="conflict-actions"><button id="nested-save" type="submit">Создать блок</button><button id="nested-cancel" type="button" class="secondary">Отмена</button></div>
+      </form>
+    </dialog>
     <dialog id="conflict-dialog" class="conflict-dialog" aria-labelledby="conflict-title">
       <form method="dialog">
         <h3 id="conflict-title">Проект изменён в другом окне</h3>
@@ -1337,11 +1346,13 @@
     <script src="/util.js?v=20261001-uiux" defer></script>
     <script src="/tables.js?v=20261010-counts" defer></script>
     <script src="/shell.js?v=20261006-menus" defer></script>
-    <script src="/app.js?v=20261010-wave-weights" defer></script>
+    <script src="/app.js?v=20261119-nested" defer></script>
     <script src="/route.js?v=20261015-account" defer></script>
     <script src="/source.js?v=20260930-question-tune" defer></script>
     <script src="/library.js?v=20261016-ui" defer></script>
-    <script src="/bulk.js?v=20260930-question-tune" defer></script>
+    <script src="/bulk.js?v=20261119-nested" defer></script>
+    <script src="/nested-questions.js?v=20261119" defer></script>
+    <script src="/question-order.js?v=20261106" defer></script>
     <script src="/question.js?v=20261001-uiux" defer></script>
     <script src="/recode.js?v=20261001-uiux" defer></script>
     <script src="/weight.js?v=20261016-ui" defer></script>

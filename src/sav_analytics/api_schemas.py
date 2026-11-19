@@ -197,6 +197,15 @@ class QuestionGroupRequest(BaseModel):
     label: str | None = Field(default=None, max_length=500)
 
 
+class NestedQuestionsRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=500)
+    brands: dict[str, str] = Field(min_length=2, max_length=500)
+
+
+class UnnestQuestionsRequest(BaseModel):
+    group_id: UUID
+
+
 class QuestionOrder(BaseModel):
     codes: list[str]
 

@@ -1415,14 +1415,29 @@ td .q-sub.warning { color: var(--c-warn-ink); }
 .drag-handle {
   width: 24px; height: 26px; padding: 0; border-radius: 7px;
   background: transparent; color: var(--c-ink-3); cursor: grab;
+  touch-action: none;
   font-size: 14px; font-weight: 700; line-height: 1; letter-spacing: -3px;
   transition: color 140ms var(--ease);
 }
 .drag-handle:hover, .question-row:hover .drag-handle { background: transparent; color: var(--c-ink-3); transform: none; }
 .drag-handle:active { cursor: grabbing; }
-tr.is-dragging { opacity: 0.35; }
-tr.drop-before td { box-shadow: inset 0 2px 0 var(--c-brand); }
-tr.drop-after  td { box-shadow: inset 0 -2px 0 var(--c-brand); }
+tr.is-dragging { visibility: collapse; }
+body.is-question-dragging { cursor: grabbing; user-select: none; }
+.question-drag-preview {
+  position: fixed; z-index: 1000; max-height: 280px; overflow: hidden;
+  pointer-events: none; background: var(--c-surface); border: 1px solid var(--c-brand);
+  border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 40, 30, .18);
+}
+.question-drag-preview.outside-list { opacity: .5; }
+.question-drag-preview table { table-layout: fixed; }
+.question-drag-caption {
+  padding: 6px 12px; background: var(--c-brand-tint); color: var(--c-brand);
+  font-size: var(--t-xs); font-weight: 600;
+}
+.question-drop-slot td {
+  padding: 8px 16px; background: var(--c-brand-tint); color: var(--c-brand);
+  border-block: 1px dashed var(--c-brand); font-size: var(--t-xs); text-align: center;
+}
 
 /* Type — старый бейдж (совместимость) */
 .type {
@@ -3381,8 +3396,9 @@ body.is-landing { background: #050807; }
 .warning-hint { color: var(--c-warn-ink); font-weight: 500; }
 
 /* Массовые операции над вопросами */
-.select-cell { width: 30px; text-align: center; }
+.select-cell { width: 40px; min-width: 40px; text-align: center; cursor: pointer; }
 .select-cell input { margin: 0; cursor: pointer; }
+.question-row.is-checked > td { background: var(--c-brand-tint); }
 .banner-overlap { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--c-warn-tint, #fff6e0); color: var(--c-ink-2, inherit); font-size: var(--t-xs); }
 /* Режим выбора. Полоса не втискивается в ряд заголовка, а на время выбора
    заменяет его целиком: заголовок, поиск и виды прячутся, ряд подкрашен —
@@ -3442,7 +3458,7 @@ body.is-landing { background: #050807; }
 .conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 /* Отменить и вернуть — пара узких пилюль рядом с «Выгрузкой». */
 .history-buttons { display: inline-flex; gap: 4px; margin-right: 6px; }
-.history-button { min-width: 30px; padding: 0 8px; font-size: 15px; line-height: 1; }
+.history-button { min-width: 30px; padding: 0 8px; font-size: var(--t-xs); line-height: 1; }
 .history-button:disabled { opacity: 0.4; cursor: default; }
 /* Модели «Анализа». */
 .model-list { display: grid; gap: 12px; }
@@ -4145,3 +4161,14 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
    сливался с фоном и читался как подпись. */
 .filter-condition .select-search, .condition-category .select-search { background-color: var(--c-surface); }
 #report-settings-form.sheet.wide { width: min(680px, 100%); }
+
+/* Nested brand blocks keep all source questions editable. */
+.nested-block-heading td { background: var(--c-brand-tint); padding: 12px; }
+.nested-block-heading button { float: right; font-size: var(--t-xs); }
+.nested-brand-heading td { background: var(--c-surface-soft); padding: 6px 18px; }
+.nested-brand-heading button { background: transparent; color: var(--c-ink); }
+.nested-question .question-cell { padding-left: 24px; }
+.nested-matrix-item td { padding: 5px 28px 5px 100px; color: var(--c-ink-2); }
+.nested-block-heading strong { display: inline; }
+#nested-dialog { width: min(680px, 94vw); max-height: 85vh; overflow: auto; }
+#nested-brand-fields { display: grid; gap: 12px; margin: 16px 0; }

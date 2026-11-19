@@ -669,6 +669,7 @@ function setView(view) {
     history.replaceState(null, "", currentRoute());
     return;
   }
+  clearQuestionDragState();
   currentView = view;
   document.querySelector("#app-shell").dataset.view = view;
   closePicker();
@@ -801,53 +802,7 @@ document.querySelector("#entity-list").addEventListener("keydown", event => {
   card.click();
 });
 
-let draggedQuestionCode = null;
-
-document.querySelector("#table-body").addEventListener("dragstart", event => {
-  const handle = event.target.closest("[data-drag-code]");
-  if (!handle || currentView !== "data" || structureMode !== "questions" || structureFiltered()) return;
-  draggedQuestionCode = handle.dataset.dragCode;
-  handle.closest("tr[data-code]")?.classList.add("is-dragging");
-  event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", draggedQuestionCode);
-});
-
-document.querySelector("#table-body").addEventListener("dragover", event => {
-  if (!draggedQuestionCode) return;
-  const row = event.target.closest("tr[data-code]");
-  clearQuestionDropMarkers();
-  if (!row || row.dataset.code === draggedQuestionCode) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = "move";
-  const placeAfter = event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2;
-  row.classList.add(placeAfter ? "drop-after" : "drop-before");
-});
-
-document.querySelector("#table-body").addEventListener("drop", async event => {
-  if (!draggedQuestionCode) return;
-  const row = event.target.closest("tr[data-code]");
-  const sourceCode = draggedQuestionCode;
-  const placeAfter = Boolean(row?.classList.contains("drop-after"));
-  clearQuestionDragState();
-  if (!row || row.dataset.code === sourceCode) return;
-  event.preventDefault();
-  await moveQuestionTo(sourceCode, row.dataset.code, placeAfter);
-});
-
-document.querySelector("#table-body").addEventListener("dragend", clearQuestionDragState);
-
-function clearQuestionDropMarkers() {
-  document.querySelectorAll("#table-body .drop-before, #table-body .drop-after")
-    .forEach(row => row.classList.remove("drop-before", "drop-after"));
-}
-
-function clearQuestionDragState() {
-  document.querySelectorAll("#table-body .is-dragging")
-    .forEach(row => row.classList.remove("is-dragging"));
-  clearQuestionDropMarkers();
-  draggedQuestionCode = null;
-}
-
+// Перенос и его предпросмотр — в question-order.js.
 
 document.querySelector("#question-form").addEventListener("submit", async event => {
   event.preventDefault();
@@ -906,7 +861,9 @@ function showProject(project, view = "data") {
   window.setTimeout(() => refreshProjectHistory(), 0);
   window.setTimeout(() => resumeReportJob(), 0);
   // Выбор вопросов принадлежит проекту: в другом проекте тех кодов может не быть.
+  clearQuestionDragState();
   selectedQuestionCodes.clear();
+  questionSelectionAnchor = null;
   document.querySelector("#bulk-bar").hidden = true;
   currentProject = project;
   currentQuestionCode = null;
@@ -1129,6 +1086,7 @@ function renderReportSettings() {
 
 function renderTable() {
   if (!currentProject) return;
+  clearQuestionDragState();
   const tableWrap = document.querySelector("#table-wrap");
   const entityList = document.querySelector("#entity-list");
   const cardView = currentView === "reports";
@@ -1166,6 +1124,7 @@ function renderTable() {
     + "<th class=\"status-column\">Статус</th>";
   if (!questions.length) {
     document.querySelector("#table-body").innerHTML = emptySearchRow(7, "Вопросы не найдены.");
+    updateBulkBar();
     return;
   }
   document.querySelector("#table-body").innerHTML = questions.map(question => {
@@ -1196,6 +1155,8 @@ function renderTable() {
       <td class="status-column"><span class="status ${status === "ready" ? "" : status}">${statusLabels[status]}</span></td>
     </tr>`;
   }).join("");
+  renderNestedQuestionHeaders();
+  updateBulkBar();
 }
 
 function emptySearchRow(columns, message) {
@@ -1392,17 +1353,7 @@ async function moveQuestionTo(code, targetCode, placeAfter) {
   const target = codes.indexOf(targetCode);
   if (target < 0) return;
   codes.splice(target + (placeAfter ? 1 : 0), 0, code);
-  try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questions/order`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ codes }),
-    });
-    renderProject();
-    showToast("Порядок вопросов обновлён");
-  } catch (error) {
-    alert(error.message);
-  }
+  await persistQuestionOrder(codes);
 }
 
 async function refreshStructure() {

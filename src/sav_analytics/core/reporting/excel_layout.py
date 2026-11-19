@@ -167,7 +167,14 @@ def write_topline(
 
     row = header_rows
     positions: dict[str, int] = {}
+    previous_nested = None
     for question in questions:
+        nested = question.get("nested_group")
+        nested_key = (nested["id"], nested["brand"]) if nested else None
+        if nested and nested_key != previous_nested:
+            sheet.write(row, 0, f"{nested['label']} — {nested['brand']}", formats.question())
+            row += 1
+        previous_nested = nested_key
         audit_start = len(audit_entries)
         base_mask = pd.Series(True, index=frame.index)
         if question.get("base_filter_id"):
