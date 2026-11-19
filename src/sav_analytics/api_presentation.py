@@ -16,12 +16,15 @@ from typing import Any
 
 from fastapi.routing import APIRoute
 
+from .core.block_analysis import block_states
 from .core.review import with_review_state
 
 
 def present(result: Any) -> Any:
     if isinstance(result, dict) and isinstance(result.get("configuration"), dict):
-        return with_review_state(result)
+        presented = with_review_state(result)
+        presented["analytical_blocks"] = block_states(result)
+        return presented
     return result
 
 

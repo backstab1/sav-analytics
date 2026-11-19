@@ -713,11 +713,30 @@ const TablesSection = (() => {
     const rowsQuery = trees.rows.search.value.trim().toLowerCase();
     const rowItems = variables.filter(item => item.canRow);
     const rows = document.createDocumentFragment();
-    rowItems.filter(item => itemMatches(item, rowsQuery)).forEach(item => {
-      rows.append(treeNode({
-        zone: "rows", key: item.code, code: item.code, label: item.label, children: item.children,
-        checked: layout.rows.includes(item.code), title: kindTitle(item),
-      }));
+    const seenGroups = new Set();
+    rowItems.filter(item => itemMatches(item, rowsQuery) || item.nestedGroup?.label.toLowerCase().includes(rowsQuery)).forEach(item => {
+      const makeNode = member => treeNode({
+        zone: "rows", key: member.code, code: member.code, label: member.label, children: member.children,
+        checked: layout.rows.includes(member.code), title: kindTitle(member),
+      });
+      if (!item.nestedGroup) { rows.append(makeNode(item)); return; }
+      const group = item.nestedGroup;
+      if (seenGroups.has(group.id)) return;
+      seenGroups.add(group.id);
+      const members = rowItems.filter(member => member.nestedGroup?.id === group.id);
+      const box = document.createElement("details");
+      box.className = "bld-analytical-block";
+      const summary = document.createElement("summary");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.className = "bld-check";
+      input.dataset.blockCodes = JSON.stringify(members.map(member => member.code));
+      input.checked = members.every(member => layout.rows.includes(member.code));
+      input.indeterminate = !input.checked && members.some(member => layout.rows.includes(member.code));
+      summary.append(input, document.createTextNode(` ${group.label} · ${members.length} вопросов`));
+      box.append(summary);
+      members.forEach(member => box.append(makeNode(member)));
+      rows.append(box);
     });
     if (!rows.childNodes.length) {
       rows.append(treeNote("bld-tree-empty", !projectId
@@ -763,7 +782,11 @@ const TablesSection = (() => {
       return;
     }
     trees.rows.root.querySelectorAll(".bld-check").forEach(input => {
-      input.checked = layout.rows.includes(input.dataset.code);
+      if (input.dataset.blockCodes) {
+        const codes = JSON.parse(input.dataset.blockCodes);
+        input.checked = codes.every(code => layout.rows.includes(code));
+        input.indeterminate = !input.checked && codes.some(code => layout.rows.includes(code));
+      } else input.checked = layout.rows.includes(input.dataset.code);
     });
     syncTuneButtons();
     trees.cols.root.querySelectorAll(".bld-check").forEach(input => {
@@ -788,6 +811,13 @@ const TablesSection = (() => {
     tree.root.addEventListener("change", event => {
       const input = event.target.closest(".bld-check");
       if (!input) return;
+      if (input.dataset.blockCodes) {
+        const codes = JSON.parse(input.dataset.blockCodes);
+        layout.rows = input.checked ? [...new Set([...layout.rows, ...codes])]
+          : layout.rows.filter(code => !codes.includes(code));
+        render();
+        return;
+      }
       if (input.dataset.banner) {
         notice = "";
         bannerId = input.checked ? input.dataset.banner : null;
@@ -1434,10 +1464,13 @@ const TablesSection = (() => {
     });
   }
 
-  function cellHtml(cell, index, sheetRow) {
+  function cellHtml(cell, index, sheetRow, total = index === 0) {
     const classes = ["bld-val"];
-    if (index === 0) classes.push("bld-total");
-    if (cell.value == null) return `<td class="${classes.join(" ")} bld-absent">–</td>`;
+    if (total) classes.push("bld-total");
+    if (cell.value == null) {
+      const content = cell.protocol ? `<button type="button" class="bld-cell-button" data-protocol="${sheetRow}:${index}" aria-label="Причина отсутствия значения">–</button>` : "–";
+      return `<td class="${classes.join(" ")} bld-absent">${content}</td>`;
+    }
     if (cell.small) classes.push("bld-lowbase");
     if (cell.direction === "higher") classes.push("bld-up");
     if (cell.direction === "lower") classes.push("bld-down");
@@ -1457,7 +1490,7 @@ const TablesSection = (() => {
     return `<td class="${classes.join(" ")}"><button type="button" class="bld-cell-button" data-protocol="${sheetRow}:${index}" aria-label="Протокол теста для ячейки">${text}</button></td>`;
   }
 
-  function renderTable(table) {
+  function tableHtml(table) {
     const columns = table.columns;
     const width = columns.length + 1;
     const groups = columns.map(() => "");
@@ -1494,7 +1527,7 @@ const TablesSection = (() => {
 
     let body = "<tbody>";
     table.questions.forEach(question => {
-      body += `<tr class="bld-qrow"><td class="bld-rowhead" colspan="${width}"><span class="bld-rowwrap">${escapeHtml(question.code)} · ${escapeHtml(question.label)}</span></td></tr>`;
+      body += `<tr class="bld-qrow"><td class="bld-rowhead" colspan="${width}"><span class="bld-rowwrap">${question.consolidated ? "Блок" : escapeHtml(question.code)} · ${escapeHtml(question.label)}</span></td></tr>`;
       question.rows.forEach(row => {
         if (row.kind === "subquestion") {
           body += `<tr class="bld-subrow"><td class="bld-rowhead" colspan="${width}"><span class="bld-rowwrap">${escapeHtml(row.label)}</span></td></tr>`;
@@ -1506,15 +1539,34 @@ const TablesSection = (() => {
         const label = escapeHtml(row.label);
         const head = `<span class="bld-rowlabel" title="${label}">${label}</span>`;
         body += `<tr class="${rowClass}"><td class="bld-rowhead">${head}</td>`;
-        row.cells.forEach((cell, index) => { body += cellHtml(cell, index, row.sheet_row); });
+        row.cells.forEach((cell, index) => { body += cellHtml(cell, index, row.sheet_row, columns[index]?.total ?? index === 0); });
         body += "</tr>";
       });
     });
     body += "</tbody>";
 
-    wrap.innerHTML = `<table class="bld-grid bld-live">${head}${body}</table>`;
+    return `<table class="bld-grid bld-live">${head}${body}</table>`;
+  }
+
+  function renderTable(table) {
+    const columns = table.questions.reduce((widest, question) =>
+      (question.columns?.length || 0) > widest.length ? question.columns : widest, table.columns);
+    const sections = [];
+    let ordinary = [];
+    const flush = () => {
+      if (ordinary.length) sections.push(tableHtml({ ...table, questions: ordinary }));
+      ordinary = [];
+    };
+    table.questions.forEach(question => {
+      if (question.columns) {
+        flush();
+        sections.push(tableHtml({ ...table, columns: question.columns, blocks: question.blocks, questions: [question] }));
+      } else ordinary.push(question);
+    });
+    flush();
+    wrap.innerHTML = sections.join("");
     lastTable = table;
-    stackStickyHeader(wrap.querySelector("table.bld-grid"));
+    wrap.querySelectorAll("table.bld-grid").forEach(stackStickyHeader);
     renderNetControl();
 
     const settings = table.settings;
@@ -2069,5 +2121,9 @@ const TablesSection = (() => {
 
   buildSegments();
   render();
-  return { setVariables, activate };
+  function selectQuestions(codes) {
+    layout.rows = codes.filter(code => byCode.get(code)?.canRow);
+    render();
+  }
+  return { setVariables, activate, selectQuestions };
 })();

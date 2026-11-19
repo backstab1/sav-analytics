@@ -4162,9 +4162,9 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
 .filter-condition .select-search, .condition-category .select-search { background-color: var(--c-surface); }
 #report-settings-form.sheet.wide { width: min(680px, 100%); }
 
-/* Nested brand blocks keep all source questions editable. */
+/* Analytical blocks keep all source questions editable. */
 .nested-block-heading td { background: var(--c-brand-tint); padding: 12px; }
-.nested-block-heading button { float: right; font-size: var(--t-xs); }
+.nested-block-heading button { font-size: var(--t-xs); }
 .nested-brand-heading td { background: var(--c-surface-soft); padding: 6px 18px; }
 .nested-brand-heading button { background: transparent; color: var(--c-ink); }
 .nested-question .question-cell { padding-left: 24px; }
@@ -4172,3 +4172,11 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
 .nested-block-heading strong { display: inline; }
 #nested-dialog { width: min(680px, 94vw); max-height: 85vh; overflow: auto; }
 #nested-brand-fields { display: grid; gap: 12px; margin: 16px 0; }
+
+.nested-block-bar { display:flex; align-items:center; gap:10px; min-height:28px; }
+.nested-block-bar > input { flex:0 0 14px; width:14px; height:14px; margin:0; }
+.nested-block-bar > button[data-block-toggle] { color:var(--c-ink); background:none; border:0; font-weight:600; max-width:35%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nested-block-bar small { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.nested-block-bar .text-button { white-space:nowrap; }
+#nested-status { max-height:180px; overflow:auto; white-space:pre-line; }
+.bld-live + .bld-live { margin-top:20px; }

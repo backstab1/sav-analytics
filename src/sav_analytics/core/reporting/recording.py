@@ -32,6 +32,7 @@ class RecordingSheet:
     def __init__(self) -> None:
         self.cells: dict[tuple[int, int], tuple[Any, dict[str, Any]]] = {}
         self.notes: dict[tuple[int, int], str] = {}
+        self.sections: dict[str, dict[str, Any]] = {}
 
     def write(self, row: int, col: int, value: Any, fmt: Any = None, *_: Any) -> int:
         self.cells[(row, col)] = (value, fmt or {})
@@ -91,11 +92,32 @@ def table_questions(
     positions: dict[str, int],
     width: int,
 ) -> list[dict[str, Any]]:
-    starts = sorted((row - 1, code) for code, row in positions.items())
+    grouped_members = {code for section in recording.sections.values()
+                       for code in section["source_codes"][1:]}
+    starts = sorted((row - 1, code) for code, row in positions.items()
+                    if code not in grouped_members)
     last_row = max((row for row, _ in recording.cells), default=0)
     labels = {item["code"]: item["label"] for item in questions}
     result = []
     for number, (start, code) in enumerate(starts):
+        if code in recording.sections:
+            section = recording.sections[code]
+            rows = []
+            for row in range(section["body_start"], section["end"]):
+                item = _row(recording, row, len(section["columns"]))
+                # Each source question has its own Total for the index.
+                width_per_question = section["banner_width"]
+                for offset in range(0, len(item["cells"]), width_per_question):
+                    cells = item["cells"][offset:offset + width_per_question]
+                    for cell in cells:
+                        cell.pop("index", None)
+                    if item["kind"] == "value" and not str(item["label"]).endswith(SHARE_SUFFIXES):
+                        _add_index(cells)
+                rows.append(item)
+            result.append({"code": code, "label": section["label"], "rows": rows,
+                           "columns": section["columns"], "blocks": section["blocks"],
+                           "source_codes": section["source_codes"], "consolidated": True})
+            continue
         end = starts[number + 1][0] if number + 1 < len(starts) else last_row + 1
         rows = [
             _row(recording, row, width)
@@ -153,7 +175,7 @@ def _add_index(cells: list[dict[str, Any]]) -> None:
 
 def _cell(value: Any, fmt: dict[str, Any], note: str | None) -> dict[str, Any]:
     if value is None or isinstance(value, str):
-        return {"value": None}
+        return {"value": None, "protocol": note} if note else {"value": None}
     num_format = str(fmt.get("num_format", ""))
     decimals = re.search(r"0\.(0+)$", num_format)
     color = fmt.get("font_color")

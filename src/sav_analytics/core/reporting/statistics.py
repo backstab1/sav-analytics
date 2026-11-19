@@ -876,6 +876,7 @@ class StatisticsAuditWriter:
             f"Bonferroni: {'включена' if settings['bonferroni'] else 'выключена'}",
             f"Порог малой базы: N < {settings['minimum_base']}",
             output_line(settings),
+            *_analytical_block_lines(configuration),
             "",
             comparison_scheme_line(banner),
             "",
@@ -906,6 +907,20 @@ class StatisticsAuditWriter:
     def finish(self) -> None:
         if self.entry_count == 0:
             self.stream.write("\nСтатистические сравнения не включены.\n")
+
+
+def _analytical_block_lines(configuration: dict[str, Any]) -> list[str]:
+    groups: dict[str, list] = {}
+    for question in configuration["questions"]:
+        if question.get("nested_group") and question["included_in_report"]:
+            groups.setdefault(question["nested_group"]["id"], []).append(question)
+    return [
+        f"Аналитический блок: {members[0]['nested_group']['label']}; "
+        f"вопросы: {', '.join(q['code'] for q in members)}; "
+        "база и правила пропусков каждого вопроса сохранены; "
+        "сравнения между вопросами не выполняются."
+        for members in groups.values()
+    ]
 
 
 _OUTPUT_LABELS = {

@@ -964,6 +964,7 @@ function publishVariablesToShell(inspection, questions) {
         code: question.code,
         label: question.label,
         type: question.question_type,
+        nestedGroup: question.nested_group,
         source: { kind: "question", ref: question.code },
         children: tableItemChildren(question, variablesByName),
         canRow: question.role !== "wave" && TABLE_ROW_TYPES.includes(question.question_type),

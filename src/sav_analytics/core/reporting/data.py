@@ -119,6 +119,19 @@ def prepare_report_data(
     ]
     variables = {item["name"]: item for item in project["inspection"]["variables"]}
     _check_report_questions(frame, questions, variables)
+    from ..block_analysis import assess_block
+    groups: dict[str, list] = {}
+    for question in questions:
+        if question.get("nested_group"):
+            groups.setdefault(question["nested_group"]["id"], []).append(question)
+    for members in groups.values():
+        assessment = assess_block(members, variables, frame)
+        if not assessment["compatible"]:
+            label = members[0]["nested_group"]["label"]
+            raise ReportError(
+                f"Блок «{label}»: объединение невозможно. " + "\n".join(assessment["issues"]),
+                code="INCOMPATIBLE_ANALYTICAL_BLOCK",
+            )
     filters = {item["id"]: item for item in configuration.get("filters", [])}
     # «Задавался не всем» — это и объявленный пропуск SPSS, и код, который
     # пользователь пометил как «не применимо»: для отчёта они равнозначны.
@@ -126,6 +139,7 @@ def prepare_report_data(
         question
         for question in questions
         if question["missing_count"] > 0 or not_applicable_values(question)
+        or question.get("nested_group")
     ]
     weights, weight_label = report_weights(
         frame,

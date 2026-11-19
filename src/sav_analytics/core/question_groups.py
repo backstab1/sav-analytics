@@ -55,7 +55,7 @@ def build_group(
     members = [item for item in questions if item["code"] in wanted]
     for member in members:
         if member.get("nested_group"):
-            raise QuestionGroupError("Сначала снимите вложенность блока брендов.")
+            raise QuestionGroupError("Сначала снимите вложенность блока вопросов.")
         if len(member["source_variables"]) != 1:
             raise QuestionGroupError(
                 f"{member['code']} уже группа. Сначала разгруппируйте её."

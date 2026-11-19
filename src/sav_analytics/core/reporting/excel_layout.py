@@ -24,6 +24,7 @@ from ..statistics import (
     weighted_welch_anova,
     welch_anova,
 )
+from .blocks import write_block
 from .data import ReportData
 from .models import ReportError, StatisticalAuditEntry
 from .statistics import (
@@ -167,14 +168,35 @@ def write_topline(
 
     row = header_rows
     positions: dict[str, int] = {}
-    previous_nested = None
+    written_groups: set[str] = set()
     for question in questions:
         nested = question.get("nested_group")
-        nested_key = (nested["id"], nested["brand"]) if nested else None
-        if nested and nested_key != previous_nested:
-            sheet.write(row, 0, f"{nested['label']} — {nested['brand']}", formats.question())
-            row += 1
-        previous_nested = nested_key
+        if nested:
+            if nested["id"] in written_groups:
+                continue
+            written_groups.add(nested["id"])
+            members = [q for q in questions
+                       if (q.get("nested_group") or {}).get("id") == nested["id"]]
+            audit_start = len(audit_entries)
+            for member in members:
+                positions[member["code"]] = row + 1
+            context = _RowContext(
+                sheet, columns, formats, statistical_settings, audit_entries,
+                (sheet_name, question["code"], question["label"]),
+                pd.Series(True, index=frame.index), valid_denominator, separators, [],
+            )
+            row, section = write_block(
+                sheet, row, members, data, project, formats, context, _write_question_rows,
+            )
+            from .recording import RecordingSheet
+            if isinstance(sheet, RecordingSheet):
+                sheet.sections[question["code"]] = section
+            if audit_writer is not None:
+                audit_writer.write_entries(audit_entries[audit_start:])
+                del audit_entries[audit_start:]
+            if advance is not None:
+                advance(f"{sheet_name}: {nested['label']}")
+            continue
         audit_start = len(audit_entries)
         base_mask = pd.Series(True, index=frame.index)
         if question.get("base_filter_id"):

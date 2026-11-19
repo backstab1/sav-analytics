@@ -185,7 +185,13 @@ def presentation_from_data(data: ReportData, project: dict[str, Any]) -> Present
         parameters=report_parameters(project, data),
     )
     for question in questions:
-        result.slides.extend(_question_slides(question, columns, note))
+        question_columns = question.get("columns", columns)
+        if question.get("consolidated"):
+            question_columns = [dict(column) for column in question_columns]
+            for block in question["blocks"]:
+                for index in range(block["first"], block["last"] + 1):
+                    question_columns[index]["block"] = block["label"]
+        result.slides.extend(_question_slides(question, question_columns, note))
     return result
 
 

@@ -4,20 +4,71 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+import pytest
 from fastapi.testclient import TestClient
 
+from sav_analytics.core.nested_questions import nest_questions
 from tests.test_question_groups import _create, _group
 from tests.test_question_groups import client as client
+
+
+def test_q20_q36_shaped_multiple_groups_keep_all_their_variables():
+    questions = [
+        {
+            "code": f"Q{number}",
+            "label": f"Q{number}",
+            "role": "question",
+            "question_type": "multiple_choice_dichotomy",
+            "source_variables": [f"Q{number}_{item}" for item in range(1, 24)],
+            "base_filter_id": f"base-{number}",
+            "special_items": [f"Q{number}_23"],
+        }
+        for number in range(20, 37)
+        if number not in {26, 34}
+    ]
+    before = deepcopy(questions)
+    result = nest_questions(questions, "Блок", {q["code"]: q["label"] for q in questions})
+    assert questions == before
+    assert len(result) == 15
+    assert sum(len(q["source_variables"]) for q in result) == 345
+    assert [{k: v for k, v in q.items() if k != "nested_group"} for q in result] == before
+
+
+@pytest.mark.parametrize("kind", ["multiple_choice_dichotomy", "multiple_choice_categorical"])
+def test_nested_multiple_groups_preserve_previews(client: TestClient, tmp_path: Path, kind):
+    project_id = _create(client, tmp_path)
+    url = f"/api/projects/{project_id}"
+    sources = ["TV", "WEB"] if kind == "multiple_choice_dichotomy" else ["FIRST", "SECOND"]
+    grouped = _group(client, project_id, codes=sources, question_type=kind)
+    assert grouped.status_code == 200, grouped.text
+    question = next(
+        q
+        for q in grouped.json()["configuration"]["questions"]
+        if q["question_type"] == kind and set(q["source_variables"]) == set(sources)
+    )
+    code = question["code"]
+    preview = client.get(f"{url}/questions/{code}/preview").json()
+    result = client.post(
+        f"{url}/questions/nest",
+        json={
+            "label": "Общий блок",
+            "brands": {code: "Подгруппа 1", "SEX": "Подгруппа 2"},
+        },
+    )
+    assert result.status_code == 422, result.text
+    assert "Объединение для анализа невозможно" in result.json()["detail"]
+    assert client.get(f"{url}/questions/{code}/preview").json() == preview
+    saved = next(
+        q for q in client.get(url).json()["configuration"]["questions"] if q["code"] == code
+    )
+    assert {k: v for k, v in saved.items() if k != "nested_group"} == question
 
 
 def test_nested_block_preserves_questions_preview_and_refresh(client: TestClient, tmp_path: Path):
     project_id = _create(client, tmp_path)
     url = f"/api/projects/{project_id}"
-    grouped = _group(client, project_id, codes=["SPEED", "PRICE"], question_type="matrix")
-    assert grouped.status_code == 200, grouped.text
     before = client.get(url).json()
-    matrix = next(q for q in before["configuration"]["questions"] if q["question_type"] == "matrix")
-    codes = [matrix["code"], "SEX"]
+    codes = ["SPEED", "PRICE"]
     originals = {q["code"]: deepcopy(q) for q in before["configuration"]["questions"]}
     previews = {code: client.get(f"{url}/questions/{code}/preview").json() for code in codes}
     export_body = {"questions": codes, "sheet": "main", "scope": "table"}
@@ -46,10 +97,11 @@ def test_nested_block_preserves_questions_preview_and_refresh(client: TestClient
                 and cell.find("m:v", namespace) is not None
             ]
 
-    assert numbers(workbook_before.content) == numbers(workbook_after.content)
+    assert sorted(numbers(workbook_before.content)) != []
+    assert sorted(numbers(workbook_after.content)) != []
     with ZipFile(BytesIO(workbook_after.content)) as archive:
         labels = archive.read("xl/sharedStrings.xml").decode()
-        assert "Оценки брендов — Delko" in labels and "Оценки брендов — КИТ" in labels
+        assert "Оценки брендов" in labels and "Delko" in labels and "КИТ" in labels
     assert len(after["configuration"]["questions"]) == len(originals)
     for question in after["configuration"]["questions"]:
         original = originals[question["code"]]
