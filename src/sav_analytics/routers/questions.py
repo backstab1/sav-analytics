@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..api_dependencies import get_repository
 from ..api_presentation import ProjectRoute
 from ..api_schemas import (
+    NestedQuestionsRequest,
     NotApplicableAssessmentRequest,
     NotApplicableUpdate,
     QuestionBaseUpdate,
@@ -16,6 +17,7 @@ from ..api_schemas import (
     QuestionOrder,
     QuestionSettingsCopy,
     QuestionUpdate,
+    UnnestQuestionsRequest,
 )
 from ..core.configuration_integrity import ConfigurationIntegrityError
 from ..core.not_applicable import suggest_not_applicable_codes
@@ -83,6 +85,30 @@ def update_questions(
         raise HTTPException(status_code=404, detail="Проект или вопрос не найден.") from exc
     except InvalidUploadError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/nest")
+def nest_questions(
+    project_id: UUID, request: NestedQuestionsRequest,
+    repository: Annotated[ProjectRepository, Depends(get_repository)],
+) -> dict:
+    try:
+        return repository.nest_questions(project_id, request.label, request.brands)
+    except InvalidUploadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+
+
+@router.post("/unnest")
+def unnest_questions(
+    project_id: UUID, request: UnnestQuestionsRequest,
+    repository: Annotated[ProjectRepository, Depends(get_repository)],
+) -> dict:
+    try:
+        return repository.unnest_questions(project_id, str(request.group_id))
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
 
 
 @router.post("/group")

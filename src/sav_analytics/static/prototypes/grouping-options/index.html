@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Три варианта группировки · SAV Analytics</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-mark">SAV</span> sav <strong>analytics</strong></a>
+    <span class="prototype">Интерактивный прототип</span>
+    <span class="fiction">Условные вопросы и данные · проект не меняется</span>
+  </header>
+  <main>
+    <div class="intro">
+      <p class="eyebrow">UX-07 / Объединение вопросов</p>
+      <h1>Десять вопросов. Три способа объединить.</h1>
+      <p>В составе уже есть группа из трёх характеристик. Посмотрите, что произойдёт с ней и остальными вопросами.</p>
+    </div>
+    <div class="workspace">
+      <aside class="source card">
+        <div class="source-head"><h2>Исходный состав</h2><span class="count">10 вопросов</span></div>
+        <p class="small muted">12 переменных: 1 готовая группа + 9 одиночных вопросов.</p>
+        <div id="source-list"></div>
+        <div class="source-foot"><strong>Каждая оценка остаётся своей переменной.</strong><p>Объединение меняет структуру вывода. Ответы разных вопросов не складываются в одну выборку.</p></div>
+      </aside>
+      <section class="proposal">
+        <div class="tabs" role="tablist" aria-label="Способ объединения">
+          <button id="tab-block" role="tab" aria-controls="proposal-panel" aria-selected="false" data-variant="block" type="button"><span>1</span>Блок таблиц</button>
+          <button id="tab-flat" role="tab" aria-controls="proposal-panel" aria-selected="true" data-variant="flat" type="button"><span>2</span>Единая матрица</button>
+          <button id="tab-nested" role="tab" aria-controls="proposal-panel" aria-selected="false" data-variant="nested" type="button"><span>3</span>Вложенная матрица</button>
+        </div>
+        <div class="card result" id="proposal-panel" role="tabpanel" aria-labelledby="tab-flat">
+          <div class="result-heading"><div><p class="eyebrow" id="variant-kind"></p><h2 id="variant-title"></h2></div><span class="count" id="variant-count"></span></div>
+          <p class="description" id="variant-description"></p>
+          <div class="controls">
+            <label>Проверить на примере<select id="scenario"><option value="compatible">Одна шкала 1–5, одна база</option><option value="scale">У ПЭК другая шкала: 0–10</option><option value="base">У одной строки другая база</option></select></label>
+            <label>Показать показатели<select id="metric"><option value="distribution">Распределение и среднее</option><option value="mean">Только среднее и N</option></select></label>
+          </div>
+          <div id="compatibility" class="compatibility" role="status" aria-live="polite"></div>
+          <section class="structure-section"><div class="section-caption"><h3>Как будет выглядеть структура</h3><span>Экран «Данные»</span></div><div id="structure"></div></section>
+          <section class="output-section"><div class="section-caption"><h3>Что получится в таблицах и Excel</h3><span id="output-caption"></span></div><div id="output"></div></section>
+          <div class="footnote" id="variant-footnote"></div>
+        </div>
+      </section>
+    </div>
+    <section class="comparison card">
+      <div class="section-caption"><h2>В чём разница</h2><span>Все варианты — на одном исходном составе</span></div>
+      <div class="table-scroll"><table class="comparison-table"><thead><tr><th>Свойство</th><th>1. Блок таблиц</th><th>2. Единая матрица</th><th>3. Вложенная матрица</th></tr></thead><tbody>
+        <tr><th>Структура</th><td>Папка с 10 вопросами</td><td>Один вопрос, 12 плоских строк</td><td>Один блок, 4 бренда × 3 строки</td></tr>
+        <tr><th>Существующая группа</th><td>Остаётся как есть</td><td>Её 3 пункта становятся строками</td><td>Её 3 пункта вложены под Delko</td></tr>
+        <tr><th>Разные шкалы</th><td>Можно сохранить</td><td>Нужна общая шкала</td><td>Для общей таблицы нужна общая шкала</td></tr>
+        <tr><th>База и настройки</th><td>Отдельно у каждого вопроса</td><td>Общие; индивидуальные требуют расширения модели</td><td>Понадобятся правила для блока, бренда и строки</td></tr>
+        <tr><th>Главная польза</th><td>Навести порядок без изменения расчётов</td><td>Сравнить все характеристики в одной таблице</td><td>Сохранить иерархию «бренд → характеристика»</td></tr>
+      </tbody></table></div>
+    </section>
+    <footer class="scope"><strong>Что реально сейчас?</strong><p>В приложении уже есть матрицы из одиночных совместимых вопросов. Объединять выбранный набор, включающий готовую группу, пока нельзя. Этот макет показывает варианты доработки; папки и вложенные матрицы также потребуют реализации.</p></footer>
+  </main>
+</body>
+</html>

@@ -5,6 +5,7 @@
 /* Массовые операции над вопросами. Выбор живёт на экране; правка уходит
    одним запросом и одной ревизией, всё или ничего. */
 const selectedQuestionCodes = new Set();
+let questionSelectionAnchor = null;
 
 // Последняя массовая правка: прежние значения полей по вопросам, чтобы
 // «Отменить» вернул каждому своё. Подтверждение распознавания не отменяется.
@@ -21,7 +22,21 @@ function updateBulkBar() {
   bar.hidden = selectedQuestionCodes.size === 0;
   if (bar.hidden) lastBulkUndo = null;
   document.querySelector("#structure-toolbar").classList.toggle("is-selecting", !bar.hidden);
-  document.querySelector("#bulk-count").textContent = `Выбрано: ${selectedQuestionCodes.size}`;
+  const boxes = [...document.querySelectorAll("#table-body .select-question")].filter(box => !box.closest("tr").hidden);
+  const shownSelected = boxes.filter(box => selectedQuestionCodes.has(box.dataset.selectCode)).length;
+  const hiddenSelected = selectedQuestionCodes.size - shownSelected;
+  document.querySelector("#bulk-count").textContent = `Выбрано: ${selectedQuestionCodes.size}`
+    + (hiddenSelected > 0 ? ` (скрыто: ${hiddenSelected})` : "");
+  boxes.forEach(box => {
+    box.checked = selectedQuestionCodes.has(box.dataset.selectCode);
+    box.closest("tr").classList.toggle("is-checked", box.checked);
+  });
+  const all = document.querySelector("#select-all-questions");
+  if (all) {
+    all.checked = boxes.length > 0 && shownSelected === boxes.length;
+    all.indeterminate = shownSelected > 0 && shownSelected < boxes.length;
+    all.disabled = boxes.length === 0;
+  }
   document.querySelector("#bulk-undo").hidden = !lastBulkUndo;
   const base = document.querySelector("#bulk-base");
   base.innerHTML = '<option value="">База</option><option value="standard">Стандартная база</option>'
@@ -123,40 +138,68 @@ function closeInspectorForSelection() {
   renderTable();
 }
 
-// Флажок строки не должен открывать карточку вопроса: щелчок останавливается
-// на фазе перехвата, до обработчиков строки.
-document.querySelector("#table-body").addEventListener("click", event => {
-  if (event.target.closest(".select-cell")) event.stopPropagation();
-}, true);
-document.querySelector("#table-body").addEventListener("change", event => {
-  const box = event.target.closest(".select-question");
-  if (!box) return;
-  if (box.checked) selectedQuestionCodes.add(box.dataset.selectCode);
-  else selectedQuestionCodes.delete(box.dataset.selectCode);
-  const all = document.querySelector("#select-all-questions");
-  if (all) {
-    const boxes = [...document.querySelectorAll("#table-body .select-question")];
-    all.checked = boxes.length > 0 && boxes.every(item => item.checked);
-  }
+// Диапазон ограничен показанными строками. Скрытый выбор сохраняется
+// и явно учитывается в счётчике массового действия.
+function selectQuestionRange(code, checked, extend) {
+  const shown = [...document.querySelectorAll("#table-body .select-question")].filter(box => !box.closest("tr").hidden)
+    .map(box => box.dataset.selectCode);
+  const anchor = shown.indexOf(questionSelectionAnchor);
+  const target = shown.indexOf(code);
+  if (target < 0) return;
+  const codes = extend && anchor >= 0
+    ? shown.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)
+    : [code];
+  codes.forEach(item => {
+    if (checked) selectedQuestionCodes.add(item);
+    else selectedQuestionCodes.delete(item);
+  });
+  if (!extend || anchor < 0) questionSelectionAnchor = code;
   updateBulkBar();
   closeInspectorForSelection();
+}
+
+// Вся ячейка выбирает вопрос, название по-прежнему открывает карточку.
+// Нативный checkbox сохраняет активацию клавишей Space.
+document.querySelector("#table-body").addEventListener("mousedown", event => {
+  // Shift+клик иначе заодно выделяет текст между предыдущей и новой строкой.
+  // Выделение текста названия обычным жестом остаётся доступным.
+  if (event.shiftKey && event.target.closest(".select-cell")) event.preventDefault();
 });
-document.querySelector("#table-head").addEventListener("change", event => {
-  if (event.target.id !== "select-all-questions") return;
-  document.querySelectorAll("#table-body .select-question").forEach(box => {
-    box.checked = event.target.checked;
-    if (box.checked) selectedQuestionCodes.add(box.dataset.selectCode);
+
+document.querySelector("#table-body").addEventListener("click", event => {
+  const cell = event.target.closest(".select-cell");
+  if (!cell) return;
+  event.stopPropagation();
+  const box = cell.querySelector(".select-question");
+  if (!box) return;
+  const native = event.target === box;
+  if (!native) event.preventDefault();
+  selectQuestionRange(box.dataset.selectCode, native ? box.checked : !box.checked, event.shiftKey);
+}, true);
+
+document.querySelector("#table-head").addEventListener("click", event => {
+  const cell = event.target.closest(".select-cell");
+  const all = cell?.querySelector("#select-all-questions");
+  if (!all || all.disabled) return;
+  const native = event.target === all;
+  if (!native) event.preventDefault();
+  const checked = native ? all.checked : !all.checked;
+  [...document.querySelectorAll("#table-body .select-question")].filter(box => !box.closest("tr").hidden).forEach(box => {
+    if (checked) selectedQuestionCodes.add(box.dataset.selectCode);
     else selectedQuestionCodes.delete(box.dataset.selectCode);
   });
+  questionSelectionAnchor = null;
   updateBulkBar();
   closeInspectorForSelection();
 });
+
 document.querySelector("#bulk-bar").addEventListener("click", async event => {
   const button = event.target.closest("[data-bulk]");
   if (!button || !currentProject) return;
   const action = button.dataset.bulk;
   if (action === "clear") {
     selectedQuestionCodes.clear();
+    questionSelectionAnchor = null;
     renderTable();
     updateBulkBar();
     return;
@@ -251,6 +294,7 @@ document.querySelector("#bulk-bar").addEventListener("change", async event => {
   if (select.id === "bulk-group") {
     const [questionType, rankingEncoding] = select.value.split(":");
     select.value = "";
+    if (questionType === "nested") { openNestedQuestions(); return; }
     const codes = configuredQuestions()
       .map(question => question.code)
       .filter(code => selectedQuestionCodes.has(code));

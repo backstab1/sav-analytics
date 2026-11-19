@@ -71,6 +71,23 @@ def test_same_key_does_not_queue_twice(queue: JobQueue) -> None:
     assert third["id"] != first["id"]
 
 
+def test_embedded_runner_can_stop_and_restart_without_old_pollers(
+    queue: JobQueue, repository: ProjectRepository,
+) -> None:
+    from sav_analytics.jobs.dispatch import shutdown_background, submit
+
+    for value in (1, 2):
+        job = queue.enqueue("test.echo", {"value": value})
+        submit(repository, job)
+        deadline = time.monotonic() + 10
+        while queue.get(job["id"])["status"] not in {"complete", "failed"}:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert queue.get(job["id"])["status"] == "complete"
+        shutdown_background()
+        assert not any(thread.name == "job-maintenance" for thread in threading.enumerate())
+
+
 def test_parallel_enqueue_with_one_key_creates_one_job(queue: JobQueue) -> None:
     ids: list[str] = []
 

@@ -35,7 +35,7 @@ _guard = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
 # Две задачи ИИ сразу: разбор анкеты не должен ждать кодирования массива.
 _local_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-job")
-_loops: set[str] = set()
+_loops: dict[str, tuple[threading.Event, threading.Thread]] = {}
 
 
 def _settings() -> Any:
@@ -106,15 +106,30 @@ def ensure_background(repository: Any) -> None:
     with _guard:
         if url in _loops:
             return
-        _loops.add(url)
-    thread = threading.Thread(
-        target=_loop, args=(repository,), name="job-maintenance", daemon=True
-    )
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=_loop, args=(repository, stop), name="job-maintenance", daemon=True
+        )
+        _loops[url] = (stop, thread)
     thread.start()
 
 
-def _loop(repository: Any) -> None:
-    stop = threading.Event()
+def shutdown_background() -> None:
+    """Release embedded runners when their application/test context ends."""
+    global _executor
+    with _guard:
+        loops = list(_loops.values())
+        _loops.clear()
+        executor, _executor = _executor, None
+    for stop, _thread in loops:
+        stop.set()
+    for _stop, thread in loops:
+        thread.join(timeout=2)
+    if executor is not None:
+        executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _loop(repository: Any, stop: threading.Event) -> None:
     last_cleanup = utcnow() - timedelta(days=1)
     while not stop.wait(_settings().job_poll_seconds):
         try:

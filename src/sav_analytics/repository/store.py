@@ -186,6 +186,7 @@ class ProjectStore:
         }
         merged = []
         editable_fields = {
+            "nested_group",
             "label",
             "question_type",
             "ranking_encoding",

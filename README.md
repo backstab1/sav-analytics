@@ -346,12 +346,23 @@ docker compose up -d
 
 ## Проверка изменений
 
+Один запуск обязательных локальных проверок (Ruff, P0-mypy, pytest с покрытием):
+
 ```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m pytest --cov=sav_analytics
-.\.venv\Scripts\python.exe -m mypy --follow-imports=skip src/sav_analytics/api.py src/sav_analytics/api_errors.py src/sav_analytics/project_models.py src/sav_analytics/report_cache.py src/sav_analytics/report_jobs.py src/sav_analytics/configuration_revision.py src/sav_analytics/core/weight_validation.py src/sav_analytics/core/review.py src/sav_analytics/api_presentation.py src/sav_analytics/core/not_applicable.py src/sav_analytics/core/reporting/live.py src/sav_analytics/routers/tables.py src/sav_analytics/assistant src/sav_analytics/routers/assistant.py src/sav_analytics/ai_jobs.py src/sav_analytics/core/questionnaire.py src/sav_analytics/routers/ai.py src/sav_analytics/coding_jobs.py src/sav_analytics/core/open_text.py src/sav_analytics/routers/codeframes.py src/sav_analytics/autoreport_jobs.py src/sav_analytics/core/autoreport.py src/sav_analytics/core/docx_report.py src/sav_analytics/routers/autoreport.py src/sav_analytics/core/waves.py src/sav_analytics/routers/waves.py
+.\.venv\Scripts\python.exe scripts/check.py
+# Изменение интерфейса — также весь набор браузерных сценариев:
+.\.venv\Scripts\python.exe scripts/check.py --profile all --browser-channel msedge
 ```
+
+Профили `lint`, `types`, `tests`, `browser` позволяют повторить нужный этап.
+Без `--browser-channel` используется Chromium, установленный через Playwright.
+На Linux: `uv run python scripts/check.py`. Список P0-модулей один для CI и
+локального запуска — `tool.sav-analytics.checks.mypy-targets` в `pyproject.toml`.
+Каждый запуск сохраняет отдельный каталог `tmp/checks/`: `summary.json`,
+журналы, JUnit, покрытие, версии зависимостей и SHA-256 файлов исходников.
+Коды выхода этапов и изменение исходников во время прогона влияют на итоговый
+код выхода. Локальный SQLite-прогон не заменяет PostgreSQL и production-проверки CI.
+
 
 На 18 сентября в ветке `Codex_Savanalytics` набор содержит 308 non-browser pytest-кейсов
 для импорта SAV, распознавания структуры, API,
@@ -656,3 +667,17 @@ production-архитектура — в [docs/architecture.md](docs/architectur
 Исходные SAV, сформированные отчёты, локальная база проектов и секреты исключены из Git.
 Не добавляйте исследовательские данные в репозиторий: для production потребуется отдельное
 защищённое хранилище, контроль доступа и резервное копирование.
+
+
+## Вложенный блок брендов — 19 ноября 2026
+
+В Данных выберите несколько вопросов, затем «В группу → Бренд → характеристики».
+Укажите название блока и бренд каждого вопроса. Готовые матрицы сохраняют
+свои пункты; одиночные вопросы остаются самостоятельными. Бренды сворачиваются.
+«Снять вложенность» сохраняет вопросы и настройки, действие отменяется
+через прежнюю историю. При перераспознавании принадлежность сохраняется.
+В Excel и живом выводе перед исходными расчётами появляются заголовки блока
+и бренда. Шкалы, фильтры, индивидуальные базы, веса и специальные ответы
+рассчитываются как прежде; среднее по бренду не создаётся. Разные шкалы
+не приводятся автоматически. Организация хранится в nested_group у вопроса,
+не дублируя исходные вопросы или расчётные настройки.

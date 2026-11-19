@@ -1403,15 +1403,14 @@ def test_own_simultaneous_writes_do_not_raise_a_conflict(
 def test_change_is_undone_with_the_button_and_ctrl_z(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
-    """Отмена и возврат правки проекта Ctrl+Z / Ctrl+Shift+Z (GAP-006).
-
-    Кнопки истории скрыты из шапки, но их состояние по-прежнему ведётся:
-    по нему видно, что отменять есть что."""
+    """Видимые кнопки и горячие клавиши используют одну историю (UX-03)."""
     source = tmp_path / "survey.sav"
     _write_survey(source)
     _open_project(page, live_server, source)
     undo = page.locator("#undo-change")
     redo = page.locator("#redo-change")
+    expect(undo).to_be_visible(timeout=UI_TIMEOUT)
+    expect(redo).to_be_visible(timeout=UI_TIMEOUT)
     expect(undo).to_be_disabled(timeout=UI_TIMEOUT)
 
     row = page.locator("#table-body tr[data-code='BRAND']")
@@ -1422,6 +1421,13 @@ def test_change_is_undone_with_the_button_and_ctrl_z(
     expect(row).to_contain_text("Марка, которую отменят", timeout=UI_TIMEOUT)
     expect(undo).to_be_enabled(timeout=UI_TIMEOUT)
     expect(undo).to_have_attribute("title", re.compile("структура вопросов"))
+
+    undo.click()
+    expect(row).to_contain_text("Какой маркой пользуетесь", timeout=UI_TIMEOUT)
+    expect(redo).to_be_enabled(timeout=UI_TIMEOUT)
+    redo.click()
+    expect(row).to_contain_text("Марка, которую отменят", timeout=UI_TIMEOUT)
+    expect(undo).to_be_enabled(timeout=UI_TIMEOUT)
 
     page.locator("body").click(position={"x": 5, "y": 5})
     page.keyboard.press("Control+Z")
@@ -1581,6 +1587,100 @@ def test_several_questions_are_excluded_at_once(
 
     page.check("#select-all-questions")
     expect(page.locator("#bulk-count")).to_have_text("Выбрано: 5")
+    page.click('#bulk-bar [data-bulk="clear"]')
+    expect(page.locator("#bulk-bar")).to_be_hidden()
+
+
+def test_question_selection_cell_and_shift_range(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    """UX-05/06: ячейка, Shift в обе стороны, снятие диапазона и Space."""
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    rows = page.locator("#table-body tr[data-code]")
+    codes = rows.evaluate_all("rows => rows.map(row => row.dataset.code)")
+    cells = page.locator("#table-body .select-cell")
+    boxes = page.locator("#table-body .select-question")
+    header = page.locator("#select-all-questions")
+
+    # У края ячейки нет checkbox: щелчок всё равно выбирает вопрос.
+    cells.nth(1).click(position={"x": 3, "y": 3})
+    expect(boxes.nth(1)).to_be_checked()
+    expect(page.locator("#question-editor")).to_be_hidden()
+    expect(header).to_have_js_property("indeterminate", True)
+    cells.nth(4).click(position={"x": 3, "y": 3}, modifiers=["Shift"])
+    assert page.evaluate("window.getSelection().isCollapsed")
+    for index in range(1, 5):
+        expect(boxes.nth(index)).to_be_checked()
+    expect(boxes.nth(0)).not_to_be_checked()
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 4")
+
+    # Shift по уже выбранной строке снимает весь диапазон от якоря.
+    boxes.nth(3).click(modifiers=["Shift"])
+    for index in range(1, 4):
+        expect(boxes.nth(index)).not_to_be_checked()
+    expect(boxes.nth(4)).to_be_checked()
+    page.click('#bulk-bar [data-bulk="clear"]')
+    boxes.nth(4).click()
+    boxes.nth(1).click(modifiers=["Shift"])
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 4")
+    page.click('#bulk-bar [data-bulk="clear"]')
+
+    # Нативная клавиатура не вызывает второе переключение.
+    boxes.nth(0).focus()
+    boxes.nth(0).press("Space")
+    expect(boxes.nth(0)).to_be_checked()
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 1")
+    boxes.nth(0).press("Space")
+    expect(boxes.nth(0)).not_to_be_checked()
+    expect(page.locator("#bulk-bar")).to_be_hidden()
+    page.locator(f"tr[data-code='{codes[0]}'] .question-cell").click()
+    expect(page.locator("#question-editor")).to_be_visible()
+
+
+def test_shift_selection_uses_only_filtered_rows(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    """Поиск не должен добавлять в массовое действие скрытые строки."""
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    page.fill("#structure-search", "S")
+    rows = page.locator("#table-body tr[data-code]")
+    expect(rows).to_have_count(2)
+    boxes = rows.locator(".select-question")
+    boxes.nth(0).click()
+    expect(page.locator("#select-all-questions")).to_have_js_property("indeterminate", True)
+    boxes.nth(1).click(modifiers=["Shift"])
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 2")
+    expect(page.locator("#select-all-questions")).to_be_checked()
+    page.locator("#table-head .select-cell").click(position={"x": 3, "y": 3})
+    expect(page.locator("#bulk-bar")).to_be_hidden()
+    page.click("#structure-search-clear")
+    expect(rows).to_have_count(5)
+    expect(page.locator("#table-body .select-question:checked")).to_have_count(0)
+
+
+def test_hidden_selection_is_counted_and_select_all_changes_visible_rows(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    """Строка, исчезнувшая после правки статуса, не теряется молча."""
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    page.click("#summary .menu-toggle")
+    page.click('#summary [data-status-filter="ready"]')
+    boxes = page.locator("#table-body .select-question")
+    expect(boxes).to_have_count(3)
+    boxes.first.click()
+    page.click('#bulk-bar [data-bulk="exclude"]')
+    expect(boxes).to_have_count(2, timeout=UI_TIMEOUT)
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 1 (скрыто: 1)")
+    page.check("#select-all-questions")
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 3 (скрыто: 1)")
+    page.uncheck("#select-all-questions")
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 1 (скрыто: 1)")
     page.click('#bulk-bar [data-bulk="clear"]')
     expect(page.locator("#bulk-bar")).to_be_hidden()
 
@@ -1876,6 +1976,206 @@ def test_selected_questions_move_as_a_block_and_the_move_can_be_undone(
     assert page.evaluate(
         "shiftedQuestionOrder(['A', 'B', 'C'], new Set(['A']), 'move-up')"
     ) == ["A", "B", "C"]
+
+
+def test_nested_brand_block_is_saved_collapsed_and_removed(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    for code in ("AGE", "SCORE"):
+        page.check(f"tr[data-code='{code}'] .select-question")
+    page.select_option("#bulk-group", "nested")
+    expect(page.locator("#nested-dialog")).to_be_visible()
+    page.fill("#nested-title", "Качество услуг")
+    page.fill('[data-nested-brand="AGE"]', "Delko")
+    page.fill('[data-nested-brand="SCORE"]', "КИТ")
+    page.click("#nested-save")
+    expect(page.locator(".nested-block-heading")).to_contain_text("Качество услуг")
+    expect(page.locator(".nested-brand-heading")).to_have_count(2)
+    page.locator("[data-nest-toggle]").first.click()
+    expect(page.locator("tr[data-code='AGE']")).to_be_hidden()
+    page.locator("[data-nest-toggle]").first.click()
+    expect(page.locator("tr[data-code='AGE']")).to_be_visible()
+    page.reload()
+    expect(page.locator(".nested-brand-heading")).to_have_count(2)
+    page.click("[data-unnest]")
+    expect(page.locator(".nested-brand-heading")).to_have_count(0)
+    expect(page.locator("#table-body tr[data-code]")).to_have_count(5)
+    page.click("#undo-change")
+    expect(page.locator(".nested-brand-heading")).to_have_count(2)
+
+
+def test_drag_moves_selected_questions_in_one_undo_step(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    """UX-04: непоследовательный выбор переносится одним блоком и одним запросом."""
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    rows = page.locator("#table-body tr[data-code]")
+    original = rows.evaluate_all("rows => rows.map(row => row.dataset.code)")
+    for code in ("SEX", "BRAND"):
+        page.check(f"#table-body tr[data-code='{code}'] .select-question")
+    requests = []
+    page.on("request", lambda request: requests.append(request)
+            if request.method == "PUT" and request.url.endswith("/questions/order") else None)
+    target = page.locator("#table-body tr[data-code='SCORE']")
+    box = target.bounding_box()
+    assert box is not None
+    page.locator("[data-drag-code='SEX']").drag_to(
+        target, target_position={"x": 100, "y": box["height"] - 3},
+    )
+    expected = [code for code in original if code not in {"SEX", "BRAND"}] + ["SEX", "BRAND"]
+    expect(rows.last).to_have_attribute("data-code", "BRAND", timeout=UI_TIMEOUT)
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == expected
+    assert len(requests) == 1
+    assert requests[0].post_data_json == {"codes": expected}
+    expect(page.locator("#bulk-count")).to_have_text("Выбрано: 2")
+    expect(page.locator(".question-drag-preview")).to_have_count(0)
+    page.click("#undo-change")
+    expect(rows.last).to_have_attribute("data-code", original[-1], timeout=UI_TIMEOUT)
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == original
+    page.reload()
+    expect(rows.first).to_have_attribute("data-code", original[0], timeout=UI_TIMEOUT)
+
+
+def test_drag_can_be_cancelled_and_is_disabled_during_search(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    rows = page.locator("#table-body tr[data-code]")
+    original = rows.evaluate_all("rows => rows.map(row => row.dataset.code)")
+    handle = page.locator("[data-drag-code='SEX']")
+    start = handle.bounding_box()
+    assert start is not None
+    page.mouse.move(start["x"] + 10, start["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(start["x"] + 50, start["y"] + 100, steps=8)
+    expect(page.locator(".question-drag-preview")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(page.locator(".question-drop-slot")).to_have_count(0)
+    expect(page.locator(".question-drag-preview")).to_have_count(0)
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == original
+    expect(page.locator("#undo-change")).to_be_disabled()
+
+    # Отпускание за пределами списка также отменяет перенос.
+    start = handle.bounding_box()
+    assert start is not None
+    page.mouse.move(start["x"] + 10, start["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(start["x"] + 50, start["y"] + 60, steps=5)
+    expect(page.locator(".question-drag-preview")).to_be_visible()
+    page.mouse.move(10, 10, steps=5)
+    page.mouse.up()
+    expect(page.locator(".question-drop-slot")).to_have_count(0)
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == original
+    expect(page.locator("#undo-change")).to_be_disabled()
+
+    page.fill("#structure-search", "S")
+    expect(handle).to_have_attribute("draggable", "false")
+    handle.drag_to(page.locator("#table-body tr[data-code='SCORE']"))
+    expect(page.locator(".question-drag-preview")).to_have_count(0)
+    page.click("#structure-search-clear")
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == original
+
+
+def test_drag_scrolls_the_list_and_saves_the_new_position(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    page.set_viewport_size({"width": 1280, "height": 700})
+    source = tmp_path / "long.sav"
+    names = [f"V{index:02d}X" for index in range(70)]
+    pyreadstat.write_sav(
+        pd.DataFrame({name: [1, 2, 1, 2] for name in names}), source,
+        column_labels={name: f"Вопрос {index + 1}" for index, name in enumerate(names)},
+        variable_value_labels={name: {1: "Да", 2: "Нет"} for name in names},
+        variable_measure={name: "nominal" for name in names},
+    )
+    _open_project(page, live_server, source)
+    pane = page.locator("#table-wrap").locator("..")
+    edge = pane.bounding_box()
+    handle = page.locator(f"[data-drag-code='{names[0]}']")
+    start = handle.bounding_box()
+    assert edge is not None and start is not None
+    page.mouse.move(start["x"] + 10, start["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(start["x"] + 40, edge["y"] + edge["height"] - 10, steps=12)
+    page.wait_for_function("() => document.querySelector('.pane-content').scrollTop > 100")
+    page.mouse.up()
+    expect(page.locator("#toast-container")).to_contain_text("Порядок", timeout=UI_TIMEOUT)
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    saved = page.request.get(f"{live_server}/api/projects/{project_id}").json()
+    order = [question["code"] for question in saved["configuration"]["questions"]]
+    assert order.index(names[0]) > 1
+    assert set(order) == set(names)
+    expect(page.locator(".question-drag-preview")).to_have_count(0)
+
+
+def test_drag_server_rejection_restores_the_list(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    rows = page.locator("#table-body tr[data-code]")
+    original = rows.evaluate_all("rows => rows.map(row => row.dataset.code)")
+    page.route("**/questions/order", lambda route: route.fulfill(
+        status=500, json={"detail": "Synthetic save failure"},
+    ))
+    errors = []
+
+    def dismiss(dialog):
+        errors.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", dismiss)
+    target = page.locator("#table-body tr[data-code='SCORE']")
+    rect = target.bounding_box()
+    assert rect is not None
+    page.locator("[data-drag-code='SEX']").drag_to(
+        target, target_position={"x": 100, "y": rect["height"] - 3},
+    )
+    expect(page.locator("#table-body")).not_to_have_attribute("aria-busy", "true")
+    assert errors and "Synthetic save failure" in errors[0]
+    assert rows.evaluate_all("rows => rows.map(row => row.dataset.code)") == original
+    expect(page.locator(".question-drop-slot")).to_have_count(0)
+    expect(page.locator("#undo-change")).to_be_disabled()
+
+
+def test_drag_moves_a_matrix_without_changing_its_members(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "matrix.sav"
+    pyreadstat.write_sav(
+        pd.DataFrame({"Q1_1": [1, 2, 3, 1], "Q1_2": [3, 2, 1, 3], "TAIL": [1, 2, 1, 2]}),
+        source,
+        column_labels={"Q1_1": "Оцените: скорость", "Q1_2": "Оцените: качество", "TAIL": "Итог"},
+        variable_value_labels={name: {1: "Плохо", 2: "Средне", 3: "Хорошо"}
+                               for name in ("Q1_1", "Q1_2", "TAIL")},
+        variable_measure={"Q1_1": "ordinal", "Q1_2": "ordinal", "TAIL": "nominal"},
+    )
+    _open_project(page, live_server, source)
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    before = page.request.get(f"{live_server}/api/projects/{project_id}").json()
+    matrix = next(question for question in before["configuration"]["questions"]
+                  if question["question_type"] == "matrix")
+    target = page.locator("#table-body tr[data-code='TAIL']")
+    rect = target.bounding_box()
+    assert rect is not None
+    page.locator(f"[data-drag-code='{matrix['code']}']").drag_to(
+        target, target_position={"x": 100, "y": rect["height"] - 3},
+    )
+    expect(page.locator("#toast-container")).to_contain_text("Порядок", timeout=UI_TIMEOUT)
+    after = page.request.get(f"{live_server}/api/projects/{project_id}").json()
+    questions = after["configuration"]["questions"]
+    assert questions[-1]["code"] == matrix["code"]
+    assert questions[-1]["source_variables"] == matrix["source_variables"]
+    assert questions[-1]["question_type"] == "matrix"
 
 
 def test_analysis_card_shows_the_test_chosen_by_types(
