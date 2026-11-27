@@ -6,8 +6,8 @@
     <title>sav-analytics</title>
     <link rel="stylesheet" href="/fonts.css?v=20261010-p4" />
     <link rel="stylesheet" href="/auth.css?v=20261016-ui" />
-    <link rel="stylesheet" href="/styles.css?v=20261119-analysis" />
-    <link rel="stylesheet" href="/workspace.css?v=20261105" />
+    <link rel="stylesheet" href="/styles.css?v=20261127-section-heads" />
+    <link rel="stylesheet" href="/workspace.css?v=20261127-section-heads" />
   </head>
   <body>
     <!-- ================================================================
@@ -58,6 +58,15 @@
       </div>
 
       <div class="bar-grow"></div>
+
+      <div class="history-buttons" role="group" aria-label="История изменений">
+        <button id="undo-change" class="history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h9a5 5 0 0 1 5 5v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+        <button id="redo-change" class="history-button" type="button" disabled aria-label="Вернуть" title="Вернуть (Ctrl+Shift+Z)">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m13 4 4 4-4 4m4-4H8a5 5 0 0 0-5 5v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      </div>
 
       <nav id="screen-nav" class="screens" aria-label="Экраны">
         <button type="button" data-screen="home" title="О продукте">Главная</button>
@@ -368,32 +377,15 @@
             <main class="canvas">
               <div class="canvas-inner">
 
-              <!-- ========================================================
-                   ШАПКА ХОЛСТА. Где мы, что здесь делают и действие
-                   раздела. Заголовок и подпись меняются вместе с разделом,
-                   их заполняет app.js (renderSectionHead): раньше то же
-                   самое было ужато в один ряд .toolbar внутри панели.
-                   ======================================================== -->
               <div class="canvas-head">
                 <div class="canvas-head-text">
                   <p class="eyebrow" id="section-eyebrow">Данные</p>
                   <h1 id="section-title">Структура массива</h1>
-                  <p class="lead" id="section-lead"></p>
                 </div>
-              </div>
-
-              <!-- Ряд действий над окном: фоновые задачи и логические переменные.
-                   Фильтр, «Инструменты» и выгрузка — в шапке панели. -->
-              <div class="canvas-tools">
-                <div class="canvas-tools-actions">
-                  <button id="ai-jobs" class="pill ai-jobs" type="button" hidden aria-live="polite" title="Фоновые задачи ИИ"></button>
-                  <!-- Разовые действия «Данных» собраны в одну капсулу: по
-                       отдельности три пилюли перегружали ряд. -->
-                  <label class="pill pill-select"><select id="logic-variables" aria-label="Логические переменные"></select></label>
-
-                  <div class="history-buttons" role="group" aria-label="История изменений">
-                    <button id="undo-change" class="pill history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">↶ Отменить</button>
-                    <button id="redo-change" class="pill history-button" type="button" disabled aria-label="Вернуть" title="Вернуть (Ctrl+Shift+Z)">↷ Вернуть</button>
+                <div class="canvas-tools">
+                  <div class="canvas-tools-actions">
+                    <button id="ai-jobs" class="pill ai-jobs" type="button" hidden aria-live="polite" title="Фоновые задачи ИИ"></button>
+                    <label class="pill pill-select"><select id="logic-variables" aria-label="Логические переменные"></select></label>
                   </div>
                 </div>
               </div>
@@ -515,6 +507,8 @@
                   <div id="export-list" class="export-list" role="menu" hidden>
                     <a id="download-report" class="export-item" href="#" role="menuitem">Скачать Excel</a>
                     <a id="download-statistics" class="export-item" href="#" role="menuitem">Скачать статистику</a>
+                    <button id="launch-presentation" class="export-item" type="button" role="menuitem" data-report-kind="presentation" hidden>Скачать PPTX</button>
+                    <button id="launch-all-books" class="export-item" type="button" role="menuitem" hidden title="Собрать каждую книгу отчёта и скачать их одним архивом">Собрать все книги</button>
                     <a id="download-source" class="export-item" href="#" role="menuitem">Скачать исходный SAV</a>
                     <a id="download-derived-sav" class="export-item" href="#" role="menuitem" title="Исходный массив плюс формулы, перекодировки и рассчитанные веса проекта">Скачать SAV с производными</a>
                   </div>
@@ -807,16 +801,6 @@
                 </div>
               </div>
 
-              <!-- Полоса запуска. Стоит под телом панели, а не внутри него:
-                   preflight и кнопка сборки не должны уезжать с прокруткой. -->
-              <div id="report-launch" class="launch" hidden>
-                <div id="report-preflight" class="launch-status"></div>
-                <div class="toolbar-grow"></div>
-                <button id="launch-all-books" class="btn ghost compact" type="button" hidden title="Собрать каждую книгу отчёта и скачать их одним архивом">Собрать все книги</button>
-                <button id="launch-statistics" class="btn ghost compact" type="button" data-report-kind="statistics">Скачать статистику</button>
-                <button id="launch-presentation" class="btn ghost compact" type="button" data-report-kind="presentation" hidden title="Презентация книги: слайд на вопрос, полосы Total и числа по баннеру">Скачать PPTX</button>
-                <button id="launch-report" class="btn compact" type="button" data-report-kind="topline">Собрать Excel</button>
-              </div>
             </div>
 
               </div>
@@ -1000,7 +984,6 @@
               <div class="analysis-wrap">
                 <p class="eyebrow">Анализ</p>
                 <h1>Инструменты анализа</h1>
-                <p class="lead">Выберите инструмент — он откроется в отдельном окне. Всё считается на общем фильтре и весе отчёта.</p>
 
                 <h2 class="aw-group-title">Переменные и связи</h2>
                 <div class="aw-tiles">
@@ -1052,7 +1035,6 @@
                   <h1>Кодирование открытых вопросов</h1>
                   <button id="recognize-open-top" class="secondary" type="button" hidden>Распознать открытые</button>
                 </div>
-                <p class="lead">ИИ строит справочник кодов по ответам и кодирует каждый ответ. Коды можно поправить руками или попросить ИИ изменить справочник. Правки копятся в словаре и переходят на новую волну. Коды становятся вопросом с несколькими ответами и работают в таблицах, фильтрах и баннере.</p>
                 <p id="text-error" class="error" hidden></p>
                 <div id="coding-empty" class="coding-empty" hidden>
                   <p>Открытые вопросы ещё не распознаны.</p>
@@ -1069,7 +1051,6 @@
               <div class="coding-wrap">
                 <p class="eyebrow">ИИ отчёт</p>
                 <h1>Отчёт с выводами и графиками</h1>
-                <p class="lead">Бриф → план → DOCX. ИИ выбирает, что считать, и пишет выводы; все числа считает приложение — они совпадают с книгой Excel. Разрез и вес из плана видны и в «Настройке проекта».</p>
                 <section id="autoreport" class="autoreport">
                   <ol class="ar-steps" role="tablist" aria-label="Шаги ИИ отчёта">
                     <li><button type="button" role="tab" data-ar-step="brief"><span>1</span>Бриф</button></li>
@@ -1346,9 +1327,9 @@
     <script src="/util.js?v=20261001-uiux" defer></script>
     <script src="/tables.js?v=20261119-analysis" defer></script>
     <script src="/shell.js?v=20261006-menus" defer></script>
-    <script src="/app.js?v=20261119-analysis" defer></script>
+    <script src="/app.js?v=20261127-section-heads" defer></script>
     <script src="/route.js?v=20261015-account" defer></script>
-    <script src="/source.js?v=20260930-question-tune" defer></script>
+    <script src="/source.js?v=20261127-section-heads" defer></script>
     <script src="/library.js?v=20261016-ui" defer></script>
     <script src="/bulk.js?v=20261119-nested" defer></script>
     <script src="/nested-questions.js?v=20261119-analysis" defer></script>
@@ -1357,10 +1338,10 @@
     <script src="/recode.js?v=20261001-uiux" defer></script>
     <script src="/weight.js?v=20261016-ui" defer></script>
     <script src="/filter.js?v=20260930-question-tune" defer></script>
-    <script src="/report.js?v=20261016-ui" defer></script>
+    <script src="/report.js?v=20261127-section-heads" defer></script>
     <script src="/workspace.js?v=20261105" defer></script>
     <script src="/books.js?v=20261009-books" defer></script>
-    <script src="/launch.js?v=20261010-pptx" defer></script>
+    <script src="/launch.js?v=20261127-section-heads" defer></script>
     <script src="/picker.js?v=20261010-wave-weights" defer></script>
     <script src="/banner.js?v=20261010-wave-weights" defer></script>
     <script src="/formulas.js?v=20260930-question-tune" defer></script>
@@ -1368,8 +1349,8 @@
     <script src="/coding.js?v=20261007-waves" defer></script>
     <script src="/select-search.js?v=20260930-question-tune" defer></script>
     <script src="/history.js?v=20260930-question-tune" defer></script>
-    <script src="/ai.js?v=20261008-questionnaire" defer></script>
-    <script src="/waves.js?v=20261008-context" defer></script>
+    <script src="/ai.js?v=20261127-section-heads" defer></script>
+    <script src="/waves.js?v=20261127-section-heads" defer></script>
     <script src="/autoreport.js?v=20261008-questionnaire" defer></script>
     <script src="/landing.js?v=20261001-landing" defer></script>
     <script src="/demo-request.js?v=20261001-landing" defer></script>

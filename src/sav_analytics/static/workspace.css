@@ -22,9 +22,6 @@
 .workspace .canvas-head { gap: 10px; align-items: center; }
 .workspace .canvas-head h1 { font-size: 26px; font-weight: 650; letter-spacing: -.04em; line-height: 1.2; }
 .workspace .canvas-head .eyebrow { display: none; }
-.workspace .canvas-head .lead { margin-top: 8px; max-width: 740px; font-size: 13px; line-height: 1.55; }
-.workspace .canvas-tools { flex-wrap: wrap; gap: 10px; }
-.workspace .canvas-tools-actions { flex-wrap: wrap; }
 .workspace .pane { flex: 1 1 auto; min-height: 0; box-shadow: none; border-radius: 10px; }
 .workspace .pane-bar { padding: 14px 18px; }
 .workspace .toolbar { flex-wrap: wrap; row-gap: 12px; }
@@ -106,10 +103,6 @@
 .workspace .sf-controls .seg button { min-height: 32px; font-size: 12px; }
 .workspace .sf-controls .opt { min-height: 30px; font-size: 12px; text-align: left; white-space: normal; }
 .workspace .stat-number input { width: 86px; min-height: 35px; font-size: 13px; }
-.workspace .launch { flex-wrap: wrap; gap: 10px; padding: 16px 20px; }
-.workspace .launch-status { min-width: 0; flex: 1 1 220px; max-height: 66px; overflow-y: auto; font-size: 12px; }
-.workspace .launch .pf { white-space: normal; }
-.workspace #launch-statistics { font-size: 11px; }
 .workspace .report-preview-tools { display: flex; align-items: end; gap: 14px; flex-wrap: wrap; margin-bottom: 24px; }
 .workspace .report-preview-tools label { display: grid; gap: 8px; font-size: 12px; max-width: 100%; }
 .workspace .report-preview-tools label:first-child { flex: 1 1 290px; }
@@ -125,7 +118,6 @@
 .workspace .report-preview-table .preview-question th { color: var(--c-brand); text-align: left; }
 .workspace .task-note { color: var(--c-ink-3); font-size: 11px; line-height: 1.6; margin: 16px 0 28px; }
 .workspace :is(.analysis-wrap, .text-wrap, .ar-wrap) { max-width: 1320px; padding: 28px 32px; }
-.workspace .analysis-wrap > .lead { max-width: 720px; font-size: 13px; line-height: 1.6; }
 .workspace .aw-tile { padding: 22px; border-radius: 10px; box-shadow: none; }
 .workspace .aw-tile-text strong { font-size: 15px; }
 .workspace .aw-tile-text > span { font-size: 12px; line-height: 1.6; }
@@ -153,7 +145,6 @@ body:has(#workspace:not([hidden])) .aw-empty p { font-size: 13px; line-height: 1
   .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) { grid-template-columns: minmax(230px, .4fr) minmax(0, 1fr); }
   .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) > .pane-bar { grid-column: 1 / -1; }
   .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) .insp-dock { grid-row: 2; }
-  .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) > .launch:not([hidden]) { grid-column: 1 / -1; }
   .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) .report-blocks { padding: 20px; }
   .workspace .canvas[data-section="reports"] .pane:has(.insp:not([hidden])) .report-apply { margin-inline: -20px; padding-inline: 20px; }
   .workspace .canvas[data-report-task="weights"] .pane:has(#weight-editor:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
@@ -198,5 +189,4 @@ body:has(#workspace:not([hidden])) .aw-empty p { font-size: 13px; line-height: 1
   .workspace .rail-cap-ai { margin-top: 18px; }
   .workspace .rail-item, .workspace .rail-item[data-view="reports"] { margin: 0; min-height: 34px; padding: 8px 10px; white-space: normal; }
   .workspace .shell > :is(.canvas, .bld, .soon) { grid-column: 1; grid-row: 2; }
-  .workspace .canvas-tools-actions { justify-content: start; }
 }

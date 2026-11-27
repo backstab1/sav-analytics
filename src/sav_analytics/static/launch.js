@@ -1,42 +1,11 @@
-/* Полоса запуска отчёта: проверка перед сборкой и история запусков. Классический скрипт после app.js (см. решение 016): пользуется
+/* Выгрузка отчёта: проверка перед сборкой и история запусков. Классический скрипт после app.js (см. решение 016): пользуется
    его состоянием, а app.js вызывает эти функции только после запуска. */
-
-/* ---------------- Полоса запуска ---------------- */
-
-async function loadReportPreflight() {
-  if (!currentProject) return;
-  const container = document.querySelector("#report-preflight");
-  const revision = currentProject.configuration?.revision ?? null;
-  if (preflightCache.report && preflightCache.projectId === currentProject.id && preflightCache.revision === revision) {
-    renderLaunchStatus(preflightCache.report);
-    return;
-  }
-  container.innerHTML = '<span class="pf">Проверяем настройки отчёта…</span>';
-  const projectId = currentProject.id;
-  try {
-    const report = await api(`/api/projects/${projectId}/reports/preflight`);
-    preflightCache = { projectId, revision, report };
-    if (currentProject?.id === projectId && currentView === "reports") renderLaunchStatus(report);
-  } catch (error) {
-    container.innerHTML = `<span class="pf error"><i></i>${escapeHtml(error.message)}</span>`;
-  }
-}
-
-function renderLaunchStatus(report) {
-  const container = document.querySelector("#report-preflight");
-  const rows = [
-    ...(report.errors || []).map(item => ({ item, kind: "error" })),
-    ...(report.warnings || []).map(item => ({ item, kind: "warn" })),
-  ];
-  container.innerHTML = rows.length
-    ? rows.map(({ item, kind }) => `<span class="pf ${kind}"><i></i>${escapeHtml(item.message)}</span>`).join("")
-    : '<span class="pf ok"><i></i>Проверка пройдена: отчёт можно собирать</span>';
-  document.querySelector("#launch-report").disabled = !report.can_prepare;
-}
 
 /* ---------------- Кнопки выгрузки ---------------- */
 
 const DOWNLOAD_LABELS = { topline: "Excel", statistics: "statistics.txt", presentation: "PPTX" };
+const REPORT_DOWNLOADS = "#download-report, #download-statistics, #launch-presentation";
+const REPORT_BUTTONS = `${REPORT_DOWNLOADS}, #launch-all-books`;
 
 // Ссылки на файлы сборки в одном порядке везде: книга, аудит, презентация.
 function downloadLinks(downloads, separator, className = "") {
@@ -47,9 +16,7 @@ function downloadLinks(downloads, separator, className = "") {
     .join(separator);
 }
 
-// Одна и та же процедура на два входа: меню выгрузки и полоса запуска
-// раздела «Отчёт». Вид артефакта берётся из data-report-kind.
-document.querySelectorAll("#download-report, #download-statistics, #launch-report, #launch-statistics, #launch-presentation")
+document.querySelectorAll(REPORT_DOWNLOADS)
   .forEach(link => {
     link.dataset.defaultLabel = link.textContent;
     link.addEventListener("click", downloadPreparedReport);
@@ -149,8 +116,6 @@ function reportFeedbackParts() {
   return { feedback, status, progress, findings };
 }
 
-const REPORT_BUTTONS = "#download-report, #download-statistics, #launch-report, #launch-statistics, #launch-presentation, #launch-all-books";
-
 async function downloadPreparedReport(event) {
   event.preventDefault();
   if (reportDraftIsDirty()) {
@@ -218,9 +183,6 @@ async function downloadPreparedReport(event) {
   } finally {
     downloads.forEach(item => item.setAttribute("aria-disabled", "false"));
     link.textContent = link.dataset.defaultLabel;
-    // Полоса запуска перерисовывает свой вердикт: сборка могла изменить
-    // ревизию конфигурации, а с ней и результат проверки.
-    if (currentView === "reports") void loadReportPreflight();
     // Сборка — единственное, что меняет историю запусков.
     // Найденные проблемы и ошибки остаются на экране: их нужно прочитать,
     // а не поймать взглядом за три секунды.

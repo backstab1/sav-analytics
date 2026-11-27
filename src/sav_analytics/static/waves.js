@@ -152,7 +152,6 @@ async function setWaveView(mode, value = null) {
     // Числа, посчитанные по прежней волне, больше не верны.
     [recodePreviewCache, filterPreviewCache, readyWeightCache, recodeSourceValuesCache].forEach(cache => cache.clear());
     renderProject();
-    void loadReportPreflight();
     showToast(mode === "wave" ? `Волна «${currentWaveView().label}»` : mode === "all" ? "Все волны вместе" : "Сравнение волн");
   } catch (error) {
     alert(error.message);
@@ -364,7 +363,6 @@ document.querySelector("#wave-map-apply").addEventListener("click", async () => 
     wavePreview = null;
     closeSheet();
     renderProject();
-    void loadReportPreflight();
     showToast(`Волна «${label}» добавлена`);
   } catch (error) {
     document.querySelector("#wave-map-body").insertAdjacentHTML("afterbegin", `<p class="error">${escapeHtml(error.message)}</p>`);
