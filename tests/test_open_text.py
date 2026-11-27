@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pandas as pd
 import pyreadstat
@@ -23,6 +24,7 @@ from sav_analytics.api import app, get_repository
 from sav_analytics.api_dependencies import get_fast_chat_model, get_long_chat_model
 from sav_analytics.assistant.models import ModelError, ModelReply, ToolCall, ToolSpec
 from sav_analytics.coding_jobs import codebook_themes, sample_answers
+from sav_analytics.configuration_revision import ConfigurationConflictError
 from sav_analytics.core.open_text import (
     answer_rows,
     codeframe_summary,
@@ -369,6 +371,43 @@ def test_coding_is_one_undo_step(project) -> None:
     project["client"].post(f"{project['base']}/undo")
     after = project["client"].get(f"{url}/answers", params={"search": "дорого"}).json()
     assert after == before
+
+
+@pytest.mark.parametrize("same_codeframe", [False, True])
+def test_coding_write_retries_only_when_its_inputs_are_unchanged(
+    project, monkeypatch: pytest.MonkeyPatch, same_codeframe: bool
+) -> None:
+    _built, codeframe = _code(project)
+    repository = project["repository"]
+    project_id = UUID(project["project_id"])
+    codeframe_id = UUID(codeframe["id"])
+    initial = repository.get(project_id)
+    write = repository._write_project
+    coding = repository.coding(project_id, codeframe)
+    coding["dictionary"]["дорого"] = []
+
+    def concurrent_write(project_id, candidate):
+        monkeypatch.setattr(repository, "_write_project", write)
+        concurrent = repository.get(project_id)
+        if same_codeframe:
+            concurrent["configuration"]["codeframes"][0]["instruction"] = "Правка аналитика"
+        else:
+            concurrent["configuration"]["questions"][0]["label"] = "Номер интервью"
+        write(project_id, concurrent)
+        write(project_id, candidate)
+
+    monkeypatch.setattr(repository, "_write_project", concurrent_write)
+    args = (project_id, codeframe_id, codeframe["themes"], codeframe["next_number"], coding)
+    if same_codeframe:
+        with pytest.raises(ConfigurationConflictError):
+            repository.save_coding_result(*args, base_project=initial)
+        stored = repository.get(project_id)["configuration"]["codeframes"][0]
+        assert stored["instruction"] == "Правка аналитика"
+        assert stored["coding_ref"] == codeframe["coding_ref"]
+    else:
+        result = repository.save_coding_result(*args, base_project=initial)["configuration"]
+        assert result["questions"][0]["label"] == "Номер интервью"
+        assert repository.coding(project_id, result["codeframes"][0])["dictionary"]["дорого"] == []
 
 
 def test_revision_returns_draft_without_saving(project) -> None:

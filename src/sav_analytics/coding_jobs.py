@@ -26,6 +26,7 @@ from uuid import UUID, uuid4
 from .ai_jobs import JobFailure, Progress
 from .assistant.coding import request_codebook, request_codes, request_revision
 from .assistant.models import ChatModel, ModelError
+from .configuration_revision import ConfigurationConflictError
 from .core.formulas import read_project_frame
 from .core.open_text import (
     OTHER_NAME,
@@ -153,7 +154,7 @@ def run_coding(
     progress: Progress,
 ) -> dict[str, Any]:
     progress(0, 1, "Собираем ответы")
-    _project, codeframe, unique, question = _context(repository, project_id, codeframe_id)
+    project, codeframe, unique, question = _context(repository, project_id, codeframe_id)
     if not unique:
         raise JobFailure("У вопроса нет ни одного ответа.")
     themes = [dict(theme) for theme in codeframe["themes"]]
@@ -268,9 +269,13 @@ def run_coding(
             uuid4, next_number,
         )
     try:
-        repository.save_coding_result(project_id, codeframe_id, themes, next_number, coding)
+        repository.save_coding_result(
+            project_id, codeframe_id, themes, next_number, coding, base_project=project
+        )
     except ProjectNotFoundError as exc:
         raise JobFailure("Кодификатор удалён во время кодирования.") from exc
+    except ConfigurationConflictError as exc:
+        raise JobFailure(str(exc), "CODING_CONFLICT") from exc
     return {
         "codeframe_id": str(codeframe_id),
         "coded": len(todo) - failed_answers,

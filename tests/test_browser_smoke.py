@@ -2434,10 +2434,19 @@ def test_open_answers_are_coded_by_ai_and_by_hand(
             * 6
         )
     ]
+    answers *= 2
     pyreadstat.write_sav(
-        pd.DataFrame({"ID": list(range(1, len(answers) + 1)), "WHY": answers}),
+        pd.DataFrame({
+            "ID": list(range(1, len(answers) + 1)),
+            "WHY": answers,
+            "DELIVERY": [f"Быстрая доставка заказа, номер {i}" for i in range(len(answers))],
+        }),
         source,
-        column_labels={"ID": "Номер", "WHY": "Почему вы так оценили?"},
+        column_labels={
+            "ID": "Номер",
+            "WHY": "Почему вы так оценили?",
+            "DELIVERY": "Что понравилось в доставке?",
+        },
     )
     try:
         _open_project(page, live_server, source)
@@ -2451,12 +2460,22 @@ def test_open_answers_are_coded_by_ai_and_by_hand(
         expect(page.locator("#ai-consent-sheet")).to_be_visible(timeout=UI_TIMEOUT)
         page.click("#ai-consent-accept")
         expect(page.locator("#section-text")).to_be_visible(timeout=UI_TIMEOUT)
-        row = page.locator("#coding-list .cq").first
-        expect(row.locator("[data-cq-status]")).to_contain_text("кодов", timeout=UI_TIMEOUT)
+        question = page.locator("[data-cq-toggle]", has_text="Почему вы так оценили?")
+        delivery = page.locator("[data-cq-toggle]", has_text="Что понравилось в доставке?")
+        expect(question.locator("[data-cq-status]")).to_contain_text("кодов", timeout=UI_TIMEOUT)
+        expect(delivery.locator("[data-cq-status]")).to_have_text(
+            re.compile(r"\d+ (код|кода|кодов)$"), timeout=UI_TIMEOUT
+        )
+        row = page.locator("#coding-question-detail .cq")
 
-        row.locator("[data-cq-toggle]").click()
+        question.click()
         expect(row.locator("[data-tile='uncoded'] b")).to_have_text("6", timeout=UI_TIMEOUT)
         expect(row.locator(".code-row")).to_have_count(6)
+        expect(row.locator("[data-cq-pane='codes']")).to_be_hidden()
+        row.get_by_role("button", name="Справочник кодов").click()
+        expect(row.locator("[data-cq-pane='answers']")).to_be_hidden()
+        expect(row.locator(".code-row").first).to_be_visible()
+        row.get_by_role("button", name="Справочник кодов").click()
 
         row.locator("[data-tile='uncoded']").click()
         expect(row.locator("tr.ans")).to_have_count(6, timeout=UI_TIMEOUT)
@@ -2466,6 +2485,23 @@ def test_open_answers_are_coded_by_ai_and_by_hand(
         row.locator(".ans-editor [data-save-answer]").click()
         expect(row.locator("[data-tile='dictionary'] b")).to_have_text("1", timeout=UI_TIMEOUT)
         expect(row.locator("[data-tile='uncoded'] b")).to_have_text("5")
+
+        search = page.get_by_role("searchbox", name="Поиск открытых вопросов")
+        search.fill("доставке")
+        expect(question).to_be_hidden()
+        expect(delivery).to_be_visible()
+        delivery.click()
+        expect(row.locator("[data-answer-count]")).to_have_text("1–50 из 72", timeout=UI_TIMEOUT)
+        table = row.locator(".answers-wrap")
+        expect(table).to_be_in_viewport()
+        assert table.evaluate("(element) => element.scrollHeight > element.clientHeight")
+        row.get_by_role("button", name="Следующие ответы").click()
+        expect(row.locator("[data-answer-count]")).to_have_text("51–72 из 72")
+        search.clear()
+        question.click()
+        expect(row.locator("[data-answer-count]")).to_have_text("1–5 из 5")
+        delivery.click()
+        expect(row.locator("[data-answer-count]")).to_have_text("51–72 из 72")
     finally:
         for dependency in (get_settings, get_long_chat_model, get_fast_chat_model):
             app.dependency_overrides.pop(dependency, None)
@@ -2684,6 +2720,10 @@ def test_ai_report_goes_from_brief_to_docx(page: Page, live_server: str, tmp_pat
         page.click("[data-ar-run='build']")
         expect(page.locator("#ar-body .ar-question-card")).to_have_count(2, timeout=UI_TIMEOUT)
         expect(page.locator("#ar-body a[href$='/autoreport/report.docx']")).to_be_visible()
+        breakdown = page.locator("#ar-body .ar-table-detail").first
+        expect(breakdown.locator("table")).to_be_hidden()
+        breakdown.locator("summary").click()
+        expect(breakdown.locator("table")).to_be_visible()
         # Разрез из плана — обычный баннер «Ручного отчёта».
         _open_view(page, "reports")
         expect(page.locator("#entity-list")).to_contain_text("Автоотчёт", timeout=UI_TIMEOUT)
