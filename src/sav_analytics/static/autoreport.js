@@ -115,19 +115,25 @@ function showArNotice(text) {
 
 function briefHtml(state) {
   const brief = state.brief;
-  return `<div class="ar-card">
-    <h2>Бриф</h2>
-    <p class="muted">По брифу ИИ составит план: какие вопросы в какие разделы, какой разрез и вес. Чем конкретнее задачи — тем точнее план и выводы.</p>
+  return `<div class="ar-card ar-brief">
     <div class="ar-notice-slot"></div>
+    <div class="ar-layout">
+    <div class="ar-fields">
+    <h2>Задачи отчёта</h2>
     <label class="f">Задачи исследования<textarea rows="4" data-brief="tasks" placeholder="Например: оценить знание и лояльность к бренду, понять барьеры покупки, сравнить с конкурентами">${escapeHtml(brief.tasks)}</textarea></label>
     <label class="f">Описание исследования<textarea rows="3" data-brief="description" placeholder="Кого и как опрашивали, когда, сколько респондентов">${escapeHtml(brief.description)}</textarea></label>
     <label class="f">Объект интереса<input data-brief="object" value="${escapeAttribute(brief.object)}" placeholder="Бренд или продукт заказчика — вокруг него строятся выводы" /></label>
-    <div class="ar-actions">
-      <button type="button" class="secondary" data-ar-questionnaire title="Анкета подпишет вопросы без названий, а разделы плана пойдут по её блокам">${state.questionnaire ? "Заменить анкету…" : "Загрузить анкету…"}</button>
-      <span class="ar-source muted">${state.questionnaire
-        ? `Анкета «${escapeHtml(state.questionnaire.filename)}» учитывается в плане`
-        : "Без анкеты план строится по подписям массива"}${state.wave_label ? ` · отчёт по волне «${escapeHtml(state.wave_label)}»` : ""}</span>
-      <span class="toolbar-grow"></span>
+    </div>
+    <aside class="ar-context">
+      <h3>Анкета</h3>
+      <p class="ar-source muted">${state.questionnaire
+        ? escapeHtml(state.questionnaire.filename)
+        : "Можно приложить анкету, чтобы ИИ учёл её блоки и подписи вопросов."}</p>
+      <button type="button" class="secondary" data-ar-questionnaire>${state.questionnaire ? "Заменить анкету…" : "Загрузить анкету…"}</button>
+      ${state.wave_label ? `<p class="muted">Волна отчёта <strong>${escapeHtml(state.wave_label)}</strong></p>` : ""}
+    </aside>
+    </div>
+    <div class="ar-actions ar-step-actions">
       <button type="button" data-ar-run="plan">${state.plan ? "Пересоставить план с ИИ" : "Составить план с ИИ"}</button>
     </div>
   </div>`;
@@ -178,7 +184,7 @@ function planHtml(state) {
   const sections = plan.sections.map((section, index) => `
     <div class="ar-section" data-section-id="${escapeAttribute(section.id)}">
       <div class="ar-section-head">
-        <span class="ar-section-number">${index + 1}</span>
+        <span class="ar-section-number" aria-label="Позиция раздела ${index + 1}">${index + 1}</span>
         <input data-section-title value="${escapeAttribute(section.title)}" aria-label="Название раздела" />
         <button type="button" class="icon-button" data-section-remove aria-label="Убрать раздел" title="Убрать раздел">×</button>
       </div>
@@ -187,10 +193,17 @@ function planHtml(state) {
         <select data-question-add aria-label="Добавить вопрос в раздел"><option value="">+ вопрос</option>${catalog.filter(item => !section.questions.includes(item.code)).map(item => `<option value="${escapeAttribute(item.code)}">${escapeHtml(item.code)} — ${escapeHtml(item.label.slice(0, 70))}</option>`).join("")}</select>
       </div>
     </div>`).join("");
-  return `<div class="ar-card">
-    <h2>План отчёта</h2>
+  return `<div class="ar-card ar-plan">
     <div class="ar-notice-slot">${plan.notes ? `<p class="muted">Комментарий ИИ: ${escapeHtml(plan.notes)}</p>` : ""}</div>
-    ${clarifications ? `<section class="ar-block"><h3>Уточнения от ИИ</h3><p class="muted">Ответы учтутся при пересоставлении плана и в тексте отчёта.</p>${clarifications}</section>` : ""}
+    <div class="ar-layout">
+    <div class="ar-fields">
+      ${clarifications ? `<section class="ar-block"><h3>Уточнения от ИИ</h3>${clarifications}</section>` : ""}
+      <section class="ar-block">
+        <div class="ar-section-head"><h3>Разделы · ${plan.sections.length}</h3><span class="toolbar-grow"></span><button type="button" class="secondary" data-section-add>+ Раздел</button></div>
+        <div class="ar-sections">${sections}</div>
+      </section>
+    </div>
+    <aside class="ar-context">
     <section class="ar-block">
       <h3>Разрез и вес</h3>
       <div class="ar-chips">${plan.banner.map(code => `<span class="answer-chip"><code>${escapeHtml(code)}</code> ${escapeHtml(questionLabelFor(state, code).slice(0, 50))}<button type="button" class="chip-x" data-banner-remove="${escapeAttribute(code)}" aria-label="Убрать из разреза">×</button></span>`).join("") || '<span class="muted">Без разреза — только итог</span>'}
@@ -198,12 +211,9 @@ function planHtml(state) {
       </div>
       <label class="f ar-weight">Вес<select data-plan-weight><option value="">Без веса</option>${state.weights.map(name => `<option value="${escapeAttribute(name)}" ${plan.weight === name ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></label>
     </section>
-    <section class="ar-block">
-      <h3>Разделы · ${plan.sections.length}</h3>
-      <div class="ar-sections">${sections}</div>
-      <button type="button" class="text-button" data-section-add>+ Раздел</button>
-    </section>
-    <div class="ar-actions">
+    </aside>
+    </div>
+    <div class="ar-actions ar-step-actions">
       <button type="button" class="secondary" data-ar-run="plan">Пересоставить план с ИИ</button>
       <span class="toolbar-grow"></span>
       <button type="button" data-ar-run="build">${state.report ? "Пересобрать отчёт" : "Собрать отчёт"}</button>
@@ -311,10 +321,10 @@ function reportHtml(state) {
       <textarea class="ar-text" rows="5" data-block-text="summary" aria-label="Ключевые выводы">${escapeHtml(report.summary.text)}</textarea>
       ${warn(report.summary.warnings)}
     </section>
-    <section class="ar-report-section">
-      <div class="ar-section-head"><h3>Методология</h3><span class="muted">считается приложением</span></div>
+    <details class="ar-report-section ar-methodology">
+      <summary>Методология</summary>
       <p class="ar-method">${escapeHtml(report.method)}</p>
-    </section>
+    </details>
     ${sections}
     <section class="ar-report-section" data-report-block="conclusion">
       <div class="ar-section-head"><h3>Общий вывод</h3>${report.conclusion.edited ? '<span class="answer-source is-manual">правлено</span>' : ""}</div>
@@ -349,7 +359,7 @@ function cardHtml(card) {
       <button type="button" class="text-button" data-card-toggle>${card.hidden ? "Вернуть в отчёт" : "Убрать из отчёта"}</button>
     </header>
     ${card.hidden ? '<p class="muted">Не войдёт в DOCX.</p>' : `${chart}
-    <div class="ar-table-wrap"><table class="ar-table"><thead><tr><th></th>${columns.map(column => `<th class="${column.small ? "is-small" : ""}">${escapeHtml(column.label)}<small>n=${column.base}</small></th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`}
+    <details class="ar-table-detail"><summary>Таблица по группам</summary><div class="ar-table-wrap"><table class="ar-table"><thead><tr><th></th>${columns.map(column => `<th class="${column.small ? "is-small" : ""}">${escapeHtml(column.label)}<small>n=${column.base}</small></th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`}
   </article>`;
 }
 

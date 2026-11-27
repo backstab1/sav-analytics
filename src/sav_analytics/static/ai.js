@@ -157,7 +157,10 @@ async function pollAiJobs() {
 }
 
 function announceAiJob(job) {
-  if (job.kind === "coding" || job.kind === "codebook_revision") void onCodingJobFinished(job);
+  if (job.kind === "coding" || job.kind === "codebook_revision") {
+    void onCodingJobFinished(job);
+    if (currentView === "text") return;
+  }
   if (job.kind.startsWith("autoreport")) void onAutoreportJobFinished(job);
   if (job.status === "failed") {
     showToast(`${job.title}: ошибка — откройте «Задачи ИИ»`);

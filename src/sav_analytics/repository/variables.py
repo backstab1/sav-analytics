@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pandas as pd
 
+from ..configuration_revision import ConfigurationConflictError
 from ..core.configuration_integrity import (
     ConfigurationIntegrityError,
     ensure_not_referenced,
@@ -275,21 +276,40 @@ class DerivedVariables(ProjectStore):
         themes: list[dict],
         next_number: int,
         coding: dict,
+        *,
+        base_project: dict | None = None,
     ) -> dict:
         """Итог фоновой задачи кодирования — одной ревизией."""
-        project = self.get(project_id)
-        codeframe = self._find_codeframe(project, codeframe_id)
-        candidate = {**codeframe, "themes": themes, "next_number": next_number}
-        try:
-            validate_codeframe(candidate)
-        except CodeframeError as exc:
-            raise InvalidUploadError(str(exc)) from exc
-        candidate["coding_ref"] = store_coding(self.root / str(project_id), coding)
-        codeframe.update(candidate)
-        self._sync_codeframe(project_id, project, codeframe)
-        project["configuration"]["updated_at"] = datetime.now(UTC).isoformat()
-        self._write_project(project_id, project)
-        return project
+        retries = 3 if base_project is not None else 0
+        while True:
+            project = self.get(project_id)
+            codeframe = self._find_codeframe(project, codeframe_id)
+            # Другой вопрос может закончить кодирование первым. Тот же
+            # кодификатор или изменившийся массив требуют нового запуска.
+            if base_project is not None and (
+                project.get("source") != base_project.get("source")
+                or codeframe != self._find_codeframe(base_project, codeframe_id)
+            ):
+                raise ConfigurationConflictError(
+                    "Массив или кодификатор изменились во время кодирования."
+                )
+            candidate = {**codeframe, "themes": themes, "next_number": next_number}
+            try:
+                validate_codeframe(candidate)
+            except CodeframeError as exc:
+                raise InvalidUploadError(str(exc)) from exc
+            candidate["coding_ref"] = store_coding(self.root / str(project_id), coding)
+            codeframe.update(candidate)
+            self._sync_codeframe(project_id, project, codeframe)
+            project["configuration"]["updated_at"] = datetime.now(UTC).isoformat()
+            try:
+                self._write_project(project_id, project)
+            except ConfigurationConflictError:
+                if not retries:
+                    raise
+                retries -= 1
+            else:
+                return project
 
     def import_codeframe(self, project_id: UUID, codeframe_id: UUID, definition: dict) -> dict:
         """Справочник и словарь правок из файла другого проекта.

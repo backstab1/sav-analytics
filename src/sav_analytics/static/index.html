@@ -6,8 +6,9 @@
     <title>sav-analytics</title>
     <link rel="stylesheet" href="/fonts.css?v=20261010-p4" />
     <link rel="stylesheet" href="/auth.css?v=20261016-ui" />
-    <link rel="stylesheet" href="/styles.css?v=20261127-section-heads" />
+    <link rel="stylesheet" href="/styles.css?v=20261127-survey-badge" />
     <link rel="stylesheet" href="/workspace.css?v=20261127-section-heads" />
+    <link rel="stylesheet" href="/research-workspace.css?v=20261127-review" />
   </head>
   <body>
     <!-- ================================================================
@@ -57,7 +58,9 @@
         </div>
       </div>
 
-      <div class="bar-grow"></div>
+      <div class="bar-grow">
+        <span class="survey-programming-badge">ИИ-программинг анкет (скоро)</span>
+      </div>
 
       <div class="history-buttons" role="group" aria-label="История изменений">
         <button id="undo-change" class="history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">
@@ -981,10 +984,9 @@
                  считает ядро (core/association.py, regression.py,
                  research_methods.py), экран только показывает их. -->
             <section id="section-analysis" class="soon analysis" hidden>
-              <div class="analysis-wrap">
-                <p class="eyebrow">Анализ</p>
-                <h1>Инструменты анализа</h1>
-
+              <div class="analysis-wrap research-wrap">
+                <h1 class="research-title">Анализ</h1>
+                <div class="research-panel analysis-catalog">
                 <h2 class="aw-group-title">Переменные и связи</h2>
                 <div class="aw-tiles">
                   <button class="aw-tile" type="button" data-analysis-tool="variable">
@@ -1022,6 +1024,7 @@
                     <span class="aw-tile-meta">Не сохраняется</span>
                   </button>
                 </div>
+                </div>
               </div>
             </section>
 
@@ -1029,29 +1032,36 @@
                  кодов и ответы с кодами модели и правками человека
                  (core/open_text.py, coding_jobs.py). -->
             <section id="section-text" class="soon coding" hidden>
-              <div class="coding-wrap">
-                <p class="eyebrow">Открытые вопросы</p>
-                <div class="coding-title">
-                  <h1>Кодирование открытых вопросов</h1>
-                  <button id="recognize-open-top" class="secondary" type="button" hidden>Распознать открытые</button>
-                </div>
+              <div class="coding-wrap research-wrap">
+                <h1 class="research-title">Открытые вопросы</h1>
+                <div class="research-panel coding-workspace">
                 <p id="text-error" class="error" hidden></p>
                 <div id="coding-empty" class="coding-empty" hidden>
                   <p>Открытые вопросы ещё не распознаны.</p>
                   <button id="recognize-open" type="button">Распознать открытые</button>
                   <small class="muted">Найдём текстовые вопросы, включая поля «Другое», и предложим отметить, какие кодировать.</small>
                 </div>
-                <div id="coding-list" class="coding-list"></div>
+                <div id="coding-list" hidden>
+                  <aside class="coding-question-nav" aria-label="Вопросы для кодирования">
+                    <div class="coding-list-head">
+                      <input id="coding-question-search" type="search" placeholder="Найти вопрос" aria-label="Поиск открытых вопросов" />
+                      <button id="recognize-open-top" class="icon-button" type="button" title="Распознать открытые" aria-label="Распознать открытые" hidden>+</button>
+                    </div>
+                    <div id="coding-questions"></div>
+                    <p id="coding-no-questions" class="muted" hidden>Вопросы не найдены.</p>
+                  </aside>
+                  <div id="coding-question-detail"></div>
+                </div>
+                </div>
               </div>
             </section>
 
             <!-- ИИ отчёт (PQ.18): бриф → план → отчёт. Числа считает ядро,
                  текст пишет модель; см. core/autoreport.py. -->
             <section id="section-aireport" class="soon" hidden>
-              <div class="coding-wrap">
-                <p class="eyebrow">ИИ отчёт</p>
-                <h1>Отчёт с выводами и графиками</h1>
-                <section id="autoreport" class="autoreport">
+              <div class="coding-wrap research-wrap">
+                <h1 class="research-title">ИИ отчёт</h1>
+                <section id="autoreport" class="autoreport research-panel">
                   <ol class="ar-steps" role="tablist" aria-label="Шаги ИИ отчёта">
                     <li><button type="button" role="tab" data-ar-step="brief"><span>1</span>Бриф</button></li>
                     <li><button type="button" role="tab" data-ar-step="plan"><span>2</span>План</button></li>
@@ -1346,12 +1356,12 @@
     <script src="/banner.js?v=20261010-wave-weights" defer></script>
     <script src="/formulas.js?v=20260930-question-tune" defer></script>
     <script src="/analysis.js?v=20261016-ui" defer></script>
-    <script src="/coding.js?v=20261007-waves" defer></script>
+    <script src="/coding.js?v=20261127-review" defer></script>
     <script src="/select-search.js?v=20260930-question-tune" defer></script>
     <script src="/history.js?v=20260930-question-tune" defer></script>
-    <script src="/ai.js?v=20261127-section-heads" defer></script>
+    <script src="/ai.js?v=20261127-review" defer></script>
     <script src="/waves.js?v=20261127-section-heads" defer></script>
-    <script src="/autoreport.js?v=20261008-questionnaire" defer></script>
+    <script src="/autoreport.js?v=20261127-research" defer></script>
     <script src="/landing.js?v=20261001-landing" defer></script>
     <script src="/demo-request.js?v=20261001-landing" defer></script>
     <script src="/boot.js?v=20261015-account" defer></script>

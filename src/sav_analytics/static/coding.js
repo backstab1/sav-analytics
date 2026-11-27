@@ -1,28 +1,27 @@
 /* Раздел «Открытые ответы» (PQ.17, решение 034). Классический скрипт после
    app.js: пользуется его состоянием (currentProject, api, renderProject).
 
-   Открытые вопросы стоят строками в порядке анкеты. Строка раскрывается:
-   слева справочник кодов (две ступени: группа → коды) с настройками и
-   правкой через ИИ, справа ответы с плитками ревью, фильтрами и правкой
-   кодов. Коды ставит модель фоновой задачей; правка человека пишется в
+   Слева список вопросов в порядке анкеты, справа — выбранный вопрос.
+   Коды ставит модель фоновой задачей; правка человека пишется в
    словарь «текст → коды» и не перетирается перекодированием «с учётом
    правок». Тональность ставит та же модель тем же вызовом; правка тона
    пишется в свой словарь «текст → тон». Считает и хранит всё сервер; экран
    держит только несохранённый черновик справочника. */
 
-const codingOpen = new Set();
+let activeCodeframeId = null;
 const codingState = new Map();
 let textCandidates = null;
 let newCodeCounter = 0;
 
 const CODING_VIEWS = [
-  ["all", "Уникальных"],
+  ["all", "Все"],
   ["dictionary", "Из словаря"],
   ["ai", "ИИ"],
-  ["low", "Низкая"],
+  ["low", "Проверить"],
   ["uncoded", "Без кода"],
 ];
 const CODING_TILE_KEYS = { all: "unique", dictionary: "dictionary", ai: "ai", low: "low", uncoded: "uncoded" };
+const ANSWERS_PER_PAGE = 50;
 const TILE_TITLES = {
   all: "Уникальные тексты ответов",
   dictionary: "Коды из словаря правок человека",
@@ -60,8 +59,8 @@ function questionLabel(code) {
 function stateFor(codeframe) {
   if (!codingState.has(codeframe.id)) {
     codingState.set(codeframe.id, {
-      view: "all", themeId: "", tone: "", search: "", offset: 0, rows: [], total: 0,
-      summary: null, draft: null, dirty: false, notice: "",
+      view: "all", themeId: "", tone: "", search: "", offset: 0, request: 0,
+      summary: null, draft: null, dirty: false, notice: "", panel: "answers",
     });
   }
   return codingState.get(codeframe.id);
@@ -80,39 +79,55 @@ async function renderTextSection() {
   if (!currentProject) return;
   if (codingState.project !== currentProject.id) {
     codingState.clear();
-    codingOpen.clear();
+    activeCodeframeId = null;
     codingState.project = currentProject.id;
     textCandidates = null;
+    document.querySelector("#coding-question-search").value = "";
   }
   const frames = codeframes();
   document.querySelector("#coding-empty").hidden = frames.length > 0;
   document.querySelector("#recognize-open-top").hidden = frames.length === 0;
-  const list = document.querySelector("#coding-list");
+  document.querySelector("#coding-list").hidden = !frames.length;
+  const selected = frames.find(frame => frame.id === activeCodeframeId) || frames[0];
+  activeCodeframeId = selected?.id ?? null;
+  const list = document.querySelector("#coding-questions");
   list.innerHTML = frames.map(codeframe => `
-    <article class="cq${codingOpen.has(codeframe.id) ? " is-open" : ""}" data-cf="${escapeAttribute(codeframe.id)}">
-      <button type="button" class="cq-head" aria-expanded="${codingOpen.has(codeframe.id)}" data-cq-toggle>
-        <span class="cq-caret" aria-hidden="true"></span>
-        <code>${escapeHtml(codeframe.question_code)}</code>
-        <span class="cq-label">${escapeHtml(questionLabel(codeframe.question_code))}</span>
-        <span class="cq-status" data-cq-status></span>
-      </button>
-      <div class="cq-body" data-cq-body ${codingOpen.has(codeframe.id) ? "" : "hidden"}></div>
-    </article>`).join("");
-  updateCodingStatuses();
-  for (const codeframe of frames) {
-    if (codingOpen.has(codeframe.id)) renderCodeframeBody(codeframe);
-  }
+    <button type="button" class="cq-head" data-cq-toggle="${escapeAttribute(codeframe.id)}" aria-pressed="${codeframe.id === activeCodeframeId}" aria-controls="coding-question-detail">
+      <span class="cq-label"><code>${escapeHtml(codeframe.question_code)}</code> ${escapeHtml(questionLabel(codeframe.question_code))}</span>
+      <span class="cq-status" data-cq-status></span>
+    </button>`).join("");
+  filterCodingQuestions();
+  showCodingQuestion(selected);
+}
+
+function filterCodingQuestions() {
+  const query = document.querySelector("#coding-question-search").value.trim().toLocaleLowerCase("ru");
+  const questions = [...document.querySelectorAll("#coding-questions [data-cq-toggle]")];
+  questions.forEach(button => {
+    button.hidden = !button.querySelector(".cq-label").textContent.trim().toLocaleLowerCase("ru").includes(query);
+  });
+  document.querySelector("#coding-no-questions").hidden = !questions.length || questions.some(button => !button.hidden);
+}
+
+function showCodingQuestion(codeframe) {
+  const detail = document.querySelector("#coding-question-detail");
+  const id = codeframe?.id ?? null;
+  activeCodeframeId = id;
+  document.querySelectorAll("#coding-questions [data-cq-toggle]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.cqToggle === id));
+  });
+  detail.innerHTML = codeframe ? `<article class="cq" data-cf="${escapeAttribute(id)}"><div class="cq-body" data-cq-body></div></article>` : "";
+  if (codeframe) renderCodeframeBody(codeframe);
 }
 
 function updateCodingStatuses() {
   if (!currentProject || document.querySelector("#section-text").hidden) return;
-  document.querySelectorAll("#coding-list .cq").forEach(article => {
-    const codeframe = codeframeById(article.dataset.cf);
+  document.querySelectorAll("#coding-questions [data-cq-toggle]").forEach(button => {
+    const codeframe = codeframeById(button.dataset.cqToggle);
     if (!codeframe) return;
     const job = codingJob(codeframe.id);
-    const status = article.querySelector("[data-cq-status]");
+    const status = button.querySelector("[data-cq-status]");
     const busy = job && (job.status === "queued" || job.status === "running");
-    article.classList.toggle("is-busy", Boolean(busy));
     if (busy) {
       status.innerHTML = `<span class="cq-chip is-busy">${escapeHtml(job.stage)} · ${job.progress}%</span>`;
     } else if (job && job.status === "failed" && job.kind === "coding") {
@@ -123,33 +138,21 @@ function updateCodingStatuses() {
     } else {
       status.innerHTML = '<span class="cq-chip">Не закодирован</span>';
     }
-    article.querySelectorAll("[data-code-mode]").forEach(button => { button.disabled = Boolean(busy); });
+    if (codeframe.id === activeCodeframeId) {
+      const detail = articleFor(codeframe.id);
+      if (!detail) return;
+      detail.querySelectorAll("[data-code-mode]").forEach(action => { action.disabled = Boolean(busy); });
+      const error = detail.querySelector("[data-cq-job-error]");
+      error.hidden = job?.kind !== "coding" || job.status !== "failed";
+      error.textContent = error.hidden ? "" : job.error || "Не удалось закодировать ответы.";
+    }
   });
 }
 
-document.querySelector("#coding-list").addEventListener("click", event => {
+document.querySelector("#coding-question-search").addEventListener("input", filterCodingQuestions);
+document.querySelector("#coding-questions").addEventListener("click", event => {
   const toggle = event.target.closest("[data-cq-toggle]");
-  if (!toggle) return;
-  const article = toggle.closest(".cq");
-  const id = article.dataset.cf;
-  const open = !codingOpen.has(id);
-  // Раскрыт один вопрос: раскрытая строка занимает экран целиком.
-  document.querySelectorAll("#coding-list .cq.is-open").forEach(other => {
-    if (other === article) return;
-    codingOpen.delete(other.dataset.cf);
-    other.classList.remove("is-open");
-    other.querySelector("[data-cq-toggle]").setAttribute("aria-expanded", "false");
-    other.querySelector("[data-cq-body]").hidden = true;
-  });
-  if (open) codingOpen.add(id); else codingOpen.delete(id);
-  article.classList.toggle("is-open", open);
-  toggle.setAttribute("aria-expanded", String(open));
-  const body = article.querySelector("[data-cq-body]");
-  body.hidden = !open;
-  if (open) {
-    renderCodeframeBody(codeframeById(id));
-    article.scrollIntoView({ block: "start" });
-  }
+  if (toggle && toggle.dataset.cqToggle !== activeCodeframeId) showCodingQuestion(codeframeById(toggle.dataset.cqToggle));
 });
 
 /* ---------------- Тело строки ---------------- */
@@ -160,19 +163,44 @@ function renderCodeframeBody(codeframe) {
   const state = stateFor(codeframe);
   if (!state.draft) state.draft = draftFrom(codeframe);
   article.querySelector("[data-cq-body]").innerHTML = `
+    <div class="cq-workbar">
+      <div class="cq-question-title">
+        <code>${escapeHtml(codeframe.question_code)}</code>
+        <h2>${escapeHtml(questionLabel(codeframe.question_code))}</h2>
+        <button type="button" class="icon-button cq-book-toggle" data-cq-book aria-controls="coding-codebook" aria-expanded="${state.panel === "codes"}" aria-label="Справочник кодов" title="Справочник кодов">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 5.5C8 4 6 3.5 3 4v10c3-.5 5 0 7 1.5 2-1.5 4-2 7-1.5V4c-3-.5-5 0-7 1.5Zm0 0v10" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="cq-code-actions">
+        <button type="button" data-code-mode="new" title="Закодировать ответы, у которых ещё нет кодов">${codeframe.coding_ref ? "Докодировать новые" : "Закодировать"}</button>
+        <details class="cq-disclosure" ${codeframe.coding_ref ? "" : "hidden"}>
+          <summary>Перекодирование</summary>
+          <div class="cq-disclosure-menu">
+            <button type="button" data-code-mode="keep_edits">Перекодировать с учётом правок</button>
+            <button type="button" class="danger-text" data-code-mode="reset">Сбросить всё…</button>
+          </div>
+        </details>
+      </div>
+    </div>
+    <p class="error cq-job-error" data-cq-job-error role="status" hidden></p>
     <div class="cq-grid">
-      <section class="cq-codes">
-        <div class="cq-sub"><strong>Справочник</strong><span class="muted" data-cq-codes-count></span></div>
+      <section class="cq-codes" id="coding-codebook" aria-label="Справочник кодов" data-cq-pane="codes" ${state.panel === "codes" ? "" : "hidden"}>
+        <div class="cq-sub">
+          <span class="muted" data-cq-codes-count></span>
+          <div class="cq-row-actions">
+            <button type="button" class="secondary" data-add-code>+ Код</button>
+            <button type="button" class="secondary" data-add-group>+ Группа</button>
+          </div>
+        </div>
         ${state.notice ? `<p class="cq-notice">${escapeHtml(state.notice)}</p>` : ""}
         <div class="code-tree" data-code-tree></div>
-        <div class="cq-row-actions">
-          <button type="button" class="text-button" data-add-code>+ Код</button>
-          <button type="button" class="text-button" data-add-group>+ Группа</button>
-        </div>
-        <div class="cq-revise">
-          <textarea rows="2" data-revise-text placeholder="Попросите ИИ изменить справочник: «объедини цену и стоимость», «выдели бренды отдельными кодами»" aria-label="Просьба к ИИ о справочнике"></textarea>
-          <button type="button" class="secondary" data-revise>Изменить с ИИ</button>
-        </div>
+        <details class="cq-settings">
+          <summary>Изменить справочник с ИИ</summary>
+          <div class="cq-revise">
+            <textarea rows="2" data-revise-text placeholder="Например: объединить коды «Цена» и «Стоимость»" aria-label="Просьба к ИИ о справочнике"></textarea>
+            <button type="button" class="secondary" data-revise>Изменить с ИИ</button>
+          </div>
+        </details>
         <details class="cq-settings">
           <summary>Настройки кодирования</summary>
           <label class="f">Инструкция по кодированию<textarea rows="3" data-setting="instruction" placeholder="Например: бренды выделяй отдельными кодами; негатив о цене — отдельный код">${escapeHtml(state.draft.instruction)}</textarea></label>
@@ -184,30 +212,39 @@ function renderCodeframeBody(codeframe) {
           <span class="muted" data-dirty-note>${state.dirty ? "Есть несохранённые изменения" : ""}</span>
           <button type="button" data-save-codes ${state.dirty ? "" : "disabled"}>Сохранить справочник</button>
         </div>
-        <div class="cq-links">
-          <a class="text-button" href="/api/projects/${currentProject.id}/codeframes/${codeframe.id}/export" download="кодификатор_${escapeAttribute(codeframe.question_code)}.json">Скачать справочник и словарь</a>
-          <label class="text-button">Загрузить из файла<input type="file" accept="application/json,.json" data-import hidden /></label>
-        </div>
+        <details class="cq-settings">
+          <summary>Импорт и экспорт</summary>
+          <div class="cq-links">
+            <a class="text-button" href="/api/projects/${currentProject.id}/codeframes/${codeframe.id}/export" download="кодификатор_${escapeAttribute(codeframe.question_code)}.json">Скачать справочник и словарь</a>
+            <button type="button" class="text-button" data-import-open>Загрузить из файла</button>
+            <input type="file" accept="application/json,.json" data-import hidden />
+          </div>
+        </details>
       </section>
-      <section class="cq-answers">
-        <div class="cq-tiles" role="group" aria-label="Ревью ответов" data-tiles></div>
-        <div class="cq-tones" role="group" aria-label="Тональность ответов" data-tones ${codeframe.sentiment ? "" : "hidden"}></div>
+      <section class="cq-answers" data-cq-pane="answers" ${state.panel === "answers" ? "" : "hidden"}>
         <div class="coding-filter">
-          <select data-theme-filter aria-label="Ответы с кодом"></select>
           <input type="search" data-search placeholder="Найти в ответах" aria-label="Поиск по ответам" value="${escapeAttribute(state.search)}" />
         </div>
-        <p class="muted cq-count" data-answer-count></p>
-        <div class="answers-wrap">
+        <div class="cq-tiles" role="group" aria-label="Ревью ответов" data-tiles></div>
+        <details class="cq-answer-filters" ${state.themeId || state.tone ? "open" : ""}>
+          <summary>Код и тональность</summary>
+          <div>
+            <select data-theme-filter aria-label="Ответы с кодом"></select>
+            <div class="cq-tones" role="group" aria-label="Тональность ответов" data-tones ${codeframe.sentiment ? "" : "hidden"}></div>
+          </div>
+        </details>
+        <div class="answers-wrap" role="region" aria-label="Таблица ответов" tabindex="0">
           <table class="answers-table">
             <thead><tr><th>Ответ</th><th class="num" title="Сколько респондентов так ответили">Раз</th><th>Коды</th>${codeframe.sentiment ? '<th class="ans-tone-head">Тон</th>' : ""}<th class="ans-actions-head"><span class="sr-only">Действия</span></th></tr></thead>
             <tbody data-answers></tbody>
           </table>
         </div>
-        <button type="button" class="secondary compact-button" data-more hidden>Показать ещё</button>
-        <div class="cq-code-actions">
-          <button type="button" data-code-mode="new" title="Закодировать ответы, у которых ещё нет кодов: новая волна, новые коды справочника">${codeframe.coding_ref ? "Докодировать новые" : "Закодировать"}</button>
-          <button type="button" class="secondary" data-code-mode="keep_edits" ${codeframe.coding_ref ? "" : "hidden"} title="Модель заново кодирует всё, кроме ответов из словаря правок">Перекодировать с учётом правок</button>
-          <button type="button" class="text-button danger-text cq-reset" data-code-mode="reset" ${codeframe.coding_ref ? "" : "hidden"} title="Сбросить справочник и словарь, построить справочник и закодировать с нуля">Сбросить всё…</button>
+        <div class="cq-answer-foot">
+          <p class="muted cq-count" data-answer-count aria-live="polite"></p>
+          <div class="cq-pages" role="group" aria-label="Страницы ответов">
+            <button type="button" class="icon-button" data-previous disabled aria-label="Предыдущие ответы" title="Предыдущие ответы">←</button>
+            <button type="button" class="icon-button" data-more disabled aria-label="Следующие ответы" title="Следующие ответы">→</button>
+          </div>
         </div>
       </section>
     </div>`;
@@ -253,7 +290,7 @@ function renderCodeTree(codeframe) {
   const html = top.map(theme => row(theme, false) + themes.filter(child => child.parent_id === theme.id).map(child => row(child, true)).join("")).join("");
   article.querySelector("[data-code-tree]").innerHTML = html || '<p class="muted">Кодов нет. Нажмите «Закодировать» — ИИ построит справочник сам, или добавьте коды вручную.</p>';
   const leaves = themes.filter(theme => !themes.some(child => child.parent_id === theme.id) && !theme.group);
-  article.querySelector("[data-cq-codes-count]").textContent = leaves.length ? ` · ${plural(leaves.length, "код", "кода", "кодов")}` : "";
+  article.querySelector("[data-cq-codes-count]").textContent = plural(leaves.length, "код", "кода", "кодов");
 }
 
 function markDirty(codeframe) {
@@ -267,19 +304,21 @@ function markDirty(codeframe) {
 
 async function refreshCodeframe(codeframe) {
   const state = stateFor(codeframe);
-  const article = articleFor(codeframe.id);
-  if (!article) return;
+  const list = articleFor(codeframe.id)?.querySelector("[data-answers]");
+  if (!list) return;
   try {
-    state.summary = await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}/summary`);
+    const summary = await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}/summary`);
+    if (!list.isConnected) return;
+    state.summary = summary;
   } catch (error) {
-    article.querySelector("[data-answers]").innerHTML = `<tr><td colspan="${answerColumns(codeframe)}" class="error">${escapeHtml(error.message)}</td></tr>`;
+    list.innerHTML = `<tr><td colspan="${answerColumns(codeframe)}" class="error">${escapeHtml(error.message)}</td></tr>`;
     return;
   }
   renderTiles(codeframe);
   renderTones(codeframe);
   renderCodeTree(codeframe);
   renderThemeFilter(codeframe);
-  await loadCodeframeAnswers(codeframe, false);
+  await loadCodeframeAnswers(codeframe, state.offset);
 }
 
 function renderTiles(codeframe) {
@@ -315,25 +354,39 @@ function renderThemeFilter(codeframe) {
     .map(theme => `<option value="${escapeAttribute(theme.id)}" ${state.themeId === theme.id ? "selected" : ""}>${theme.parent_id ? "— " : ""}${escapeHtml(theme.name)}</option>`).join("");
 }
 
-async function loadCodeframeAnswers(codeframe, append) {
-  const state = stateFor(codeframe);
+async function loadCodeframeAnswers(codeframe, offset = 0) {
   const article = articleFor(codeframe.id);
   if (!article) return;
-  if (!append) state.offset = 0;
-  const params = new URLSearchParams({ offset: String(state.offset), limit: "50", view: state.view });
+  const state = stateFor(codeframe);
+  const request = ++state.request;
+  const previous = article.querySelector("[data-previous]");
+  const next = article.querySelector("[data-more]");
+  previous.disabled = true;
+  next.disabled = true;
+  const params = new URLSearchParams({ offset: String(offset), limit: String(ANSWERS_PER_PAGE), view: state.view });
   if (state.themeId) params.set("theme_id", state.themeId);
   if (state.search.trim()) params.set("search", state.search.trim());
   if (codeframe.sentiment && state.tone) params.set("tone", state.tone);
   const list = article.querySelector("[data-answers]");
   try {
     const result = await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}/answers?${params}`);
+    if (!list.isConnected || request !== state.request) return;
+    if (offset && offset >= result.total) {
+      await loadCodeframeAnswers(codeframe, Math.max(0, Math.floor((result.total - 1) / ANSWERS_PER_PAGE) * ANSWERS_PER_PAGE));
+      return;
+    }
     const names = new Map(codeframe.themes.map(theme => [theme.id, theme.name]));
     const html = result.rows.map(row => answerRowHtml(row, names, codeframe.sentiment)).join("");
-    list.innerHTML = append ? list.innerHTML + html : (html || `<tr><td colspan="${answerColumns(codeframe)}" class="muted">Ответов нет.</td></tr>`);
-    state.offset += result.rows.length;
-    article.querySelector("[data-answer-count]").textContent = `Показано ${Math.min(state.offset, result.total).toLocaleString("ru-RU")} из ${result.total.toLocaleString("ru-RU")} уникальных ответов`;
-    article.querySelector("[data-more]").hidden = state.offset >= result.total;
+    list.innerHTML = html || `<tr><td colspan="${answerColumns(codeframe)}" class="muted">Ответов нет.</td></tr>`;
+    state.offset = offset;
+    const end = offset + result.rows.length;
+    const range = end ? `${(offset + 1).toLocaleString("ru-RU")}–${end.toLocaleString("ru-RU")}` : "0";
+    article.querySelector("[data-answer-count]").textContent = `${range} из ${result.total.toLocaleString("ru-RU")}`;
+    article.querySelector(".answers-wrap").scrollTop = 0;
+    previous.disabled = offset === 0;
+    next.disabled = end >= result.total;
   } catch (error) {
+    if (!list.isConnected || request !== state.request) return;
     list.innerHTML = `<tr><td colspan="${answerColumns(codeframe)}" class="error">${escapeHtml(error.message)}</td></tr>`;
   }
 }
@@ -357,7 +410,7 @@ function answerRowHtml(row, names, sentiment) {
     : "";
   const badges = `${row.low ? '<span class="answer-low" title="Модель не уверена в кодах">низкая</span>' : ""}${row.source === "manual" || row.source === "dictionary" ? `<span class="answer-source is-${row.source}" title="${row.source === "manual" ? "Поправлено вручную, лежит в словаре" : "Из словаря правок"}">${SOURCE_LABELS[row.source]}</span>` : ""}`;
   return `<tr class="ans${row.low ? " is-low" : ""}" data-key="${escapeAttribute(row.key)}" data-codes="${escapeAttribute(JSON.stringify(row.codes))}" data-source="${escapeAttribute(row.source || "")}" data-tone="${escapeAttribute(row.tone || "")}" data-tone-source="${escapeAttribute(row.tone_source || "")}">
-    <td class="ans-text" title="${escapeAttribute(row.text)}" data-expand-answer><span>${escapeHtml(row.text)}</span></td>
+    <td class="ans-text"><button type="button" data-expand-answer aria-expanded="false" title="${escapeAttribute(row.text)}"><span>${escapeHtml(row.text)}</span></button></td>
     <td class="num">${row.count.toLocaleString("ru-RU")}</td>
     <td class="ans-codes">${shown}${more}${row.codes.length ? "" : '<span class="muted">без кода</span>'}</td>
     ${sentiment ? toneCellHtml(row) : ""}
@@ -412,15 +465,11 @@ async function saveAnswer(codeframe, key, change) {
     if ("tone" in change) currentProject = await put(`${base}/tone`, { key, tone: change.tone });
     renderProject();
     const fresh = codeframeById(codeframe.id);
-    const offset = stateFor(fresh).offset;
-    stateFor(fresh).summary = await api(`/api/projects/${currentProject.id}/codeframes/${fresh.id}/summary`);
-    renderTiles(fresh);
-    renderTones(fresh);
-    renderCodeTree(fresh);
-    await loadCodeframeAnswers(fresh, false);
-    // Остаться на той же странице списка, если человек пролистал дальше.
-    while (stateFor(fresh).offset < offset && !articleFor(fresh.id).querySelector("[data-more]").hidden) {
-      await loadCodeframeAnswers(fresh, true);
+    const answers = articleFor(codeframe.id)?.querySelector(".answers-wrap");
+    if (fresh && answers) {
+      const top = answers.scrollTop;
+      await refreshCodeframe(fresh);
+      if (answers.isConnected) answers.scrollTop = top;
     }
   } catch (error) {
     alert(error.message);
@@ -452,8 +501,10 @@ document.querySelector("#coding-list").addEventListener("input", event => {
     markDirty(codeframe);
   } else if (event.target.matches("[data-search]")) {
     state.search = event.target.value;
+    state.offset = 0;
+    state.request += 1;
     window.clearTimeout(state.searchTimer);
-    state.searchTimer = window.setTimeout(() => loadCodeframeAnswers(codeframe, false), 300);
+    state.searchTimer = window.setTimeout(() => loadCodeframeAnswers(codeframe), 300);
   }
 });
 
@@ -474,7 +525,7 @@ document.querySelector("#coding-list").addEventListener("change", event => {
     markDirty(codeframe);
   } else if (event.target.matches("[data-theme-filter]")) {
     state.themeId = event.target.value;
-    void loadCodeframeAnswers(codeframe, false);
+    void loadCodeframeAnswers(codeframe);
   } else if (event.target.matches("[data-import]")) {
     void importCodebook(codeframe, event.target);
   }
@@ -485,7 +536,15 @@ document.querySelector("#coding-list").addEventListener("click", async event => 
   if (!codeframe || event.target.closest("[data-cq-toggle]")) return;
   const state = stateFor(codeframe);
   const target = event.target;
-  if (target.closest("[data-add-code], [data-add-group]")) {
+  const panelButton = target.closest("[data-cq-book]");
+  if (panelButton) {
+    state.panel = state.panel === "codes" ? "answers" : "codes";
+    const body = panelButton.closest("[data-cq-body]");
+    panelButton.setAttribute("aria-expanded", String(state.panel === "codes"));
+    body.querySelectorAll("[data-cq-pane]").forEach(pane => { pane.hidden = pane.dataset.cqPane !== state.panel; });
+  } else if (target.closest("[data-import-open]")) {
+    articleFor(codeframe.id).querySelector("[data-import]").click();
+  } else if (target.closest("[data-add-code], [data-add-group]")) {
     newCodeCounter += 1;
     const group = Boolean(target.closest("[data-add-group]"));
     state.draft.themes.push({ id: `new-${newCodeCounter}`, name: "", parent_id: null, description: "", group });
@@ -505,16 +564,20 @@ document.querySelector("#coding-list").addEventListener("click", async event => 
   } else if (target.closest("[data-tile]")) {
     state.view = target.closest("[data-tile]").dataset.tile;
     renderTiles(codeframe);
-    void loadCodeframeAnswers(codeframe, false);
+    void loadCodeframeAnswers(codeframe);
   } else if (target.closest("[data-tone-filter]")) {
     const tone = target.closest("[data-tone-filter]").dataset.toneFilter;
     state.tone = state.tone === tone ? "" : tone;
     renderTones(codeframe);
-    void loadCodeframeAnswers(codeframe, false);
+    void loadCodeframeAnswers(codeframe);
+  } else if (target.closest("[data-previous]")) {
+    void loadCodeframeAnswers(codeframe, Math.max(0, state.offset - ANSWERS_PER_PAGE));
   } else if (target.closest("[data-more]")) {
-    void loadCodeframeAnswers(codeframe, true);
+    void loadCodeframeAnswers(codeframe, state.offset + ANSWERS_PER_PAGE);
   } else if (target.closest("[data-expand-answer]")) {
-    target.closest(".ans").classList.toggle("is-expanded");
+    const button = target.closest("[data-expand-answer]");
+    const expanded = button.closest(".ans").classList.toggle("is-expanded");
+    button.setAttribute("aria-expanded", String(expanded));
   } else if (target.closest("[data-edit-answer]")) {
     const row = target.closest(".ans");
     const open = row.nextElementSibling?.classList.contains("ans-editor");
@@ -543,7 +606,9 @@ document.querySelector("#coding-list").addEventListener("click", async event => 
   } else if (target.closest("[data-reset-answer]")) {
     void setAnswerCodes(codeframe, target.closest(".ans-editor").previousElementSibling.dataset.key, null);
   } else if (target.closest("[data-code-mode]")) {
-    await startCoding(codeframe, target.closest("[data-code-mode]").dataset.codeMode);
+    const button = target.closest("[data-code-mode]");
+    if (button.closest("details")) button.closest("details").open = false;
+    await startCoding(codeframe, button.dataset.codeMode);
   }
 });
 
@@ -667,15 +732,22 @@ async function onCodingJobFinished(job) {
     } else {
       state.notice = job.error || "Правка справочника не удалась.";
     }
-    if (codingOpen.has(codeframe.id)) renderCodeframeBody(codeframe);
+    if (activeCodeframeId === codeframe.id) renderCodeframeBody(codeframe);
     return;
   }
   if (job.kind !== "coding") return;
-  currentProject = await api(`/api/projects/${currentProject.id}`);
+  const freshProject = await api(`/api/projects/${job.project_id}`);
+  if (currentProject?.id !== job.project_id) return;
+  if (freshProject.configuration.revision >= currentProject.configuration.revision) {
+    currentProject = freshProject;
+  }
   renderProject();
   const codeframe = codeframeById(job.subject);
   if (codeframe && !stateFor(codeframe).dirty) stateFor(codeframe).draft = draftFrom(codeframe);
-  if (currentView === "text") await renderTextSection();
+  if (currentView === "text") {
+    if (job.subject === activeCodeframeId || !activeCodeframeId) await renderTextSection();
+    else updateCodingStatuses();
+  }
 }
 
 /* ---------------- Распознать открытые ---------------- */
@@ -707,7 +779,7 @@ async function openRecognizeSheet() {
   const service = items.filter(item => !item.respondent_answers);
   body.innerHTML = `
     ${answers.length ? `<section class="recognize-group"><h4>Ответы респондентов · ${answers.length}</h4>${answers.map(row).join("")}</section>` : ""}
-    ${service.length ? `<section class="recognize-group"><h4>Служебные и короткие поля · ${service.length}</h4><p class="muted">Логины, даты, телефоны и ответы из одного слова. Обычно их не кодируют.</p>${service.map(row).join("")}</section>` : ""}`;
+    ${service.length ? `<details class="recognize-group"><summary>Служебные и короткие поля · ${service.length}</summary><p class="muted">Логины, даты, телефоны и ответы из одного слова.</p>${service.map(row).join("")}</details>` : ""}`;
   updateRecognizeApply();
 }
 
