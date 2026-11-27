@@ -392,21 +392,17 @@ document.querySelector("#row-next").addEventListener("click", () => {
 /* ================================================================
    Шапка холста
 
-   Раздел называет себя сам: заголовок и подпись стоят над окном
-   списка, а не ужаты в ряд .toolbar внутри него. Действие раздела
-   («Пропуски по анкете») относится к структуре, поэтому в остальных
-   разделах его нет.
+   Заголовок стоит над окном списка. «Пропуски по анкете»
+   доступны только в разделе «Данные».
    ================================================================ */
 const sectionHeads = {
   data: {
     eyebrow: "Данные",
     title: "Данные",
-    lead: "Проверьте вопросы и их типы. Нажмите на название, чтобы открыть настройки вопроса.",
   },
   reports: {
     eyebrow: "Отчёт",
     title: "Настройка проекта",
-    lead: "",
   },
 };
 
@@ -414,7 +410,6 @@ function renderSectionHead(view) {
   const head = sectionHeads[view] || sectionHeads.data;
   document.querySelector("#section-eyebrow").textContent = head.eyebrow;
   document.querySelector("#section-title").textContent = head.title;
-  document.querySelector("#section-lead").textContent = head.lead;
   document.querySelector("#find-not-applicable").hidden = view !== "data";
   // Логические переменные открываются из «Данных»; в других разделах
   // список над окном был чужим и только добавлял шума.
@@ -652,7 +647,6 @@ function syncSectionChrome(view) {
   });
   document.querySelector("#structure-toolbar").hidden = view !== "data";
   document.querySelector("#report-toolbar").hidden = view !== "reports";
-  document.querySelector("#report-launch").hidden = view !== "reports";
   renderReportTabs();
 }
 
@@ -684,8 +678,6 @@ function setView(view) {
   if (onCanvas) {
     renderSectionHead(view);
     renderTable();
-    // Проверка читает массив целиком: запускается на обзоре, не на каждой вкладке.
-    if (view === "reports" && reportTab === "setup") void loadReportPreflight();
   } else if (view === "tables") {
     window.Shell.activateTables();
   } else if (view === "analysis") {

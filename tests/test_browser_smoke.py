@@ -664,6 +664,7 @@ def test_report_books_are_created_switched_and_renamed(
     # Обе книги собираются одним действием и скачиваются одним архивом;
     # выбранная книга при этом не меняется.
     page.keyboard.press("Escape")
+    page.click("#export-toggle")
     with page.expect_download(timeout=REPORT_TIMEOUT) as download:
         page.click("#launch-all-books")
     archive_path = tmp_path / "books.zip"
@@ -2494,7 +2495,7 @@ def test_report_tasks_have_separate_tabs_and_remember_the_choice(
     for tab in ("metrics", "setup"):
         _open_report_tab(page, tab)
         assert page.evaluate("document.scrollingElement.scrollHeight") <= 720
-        expect(page.locator("#report-launch")).to_be_in_viewport()
+        expect(page.locator("#export-toggle")).to_be_in_viewport()
 
     _open_report_tab(page, "metrics")
     page.reload()
@@ -2836,7 +2837,8 @@ def test_workspace_layout_and_task_controls_at_responsive_sizes(
         for tab in ("setup", "banners", "filters", "weights", "metrics", "preview"):
             _open_report_tab(page, tab)
             expect(page.locator("#entity-list")).to_be_visible()
-            expect(page.locator("#launch-report")).to_be_in_viewport()
+            expect(page.locator("#export-toggle")).to_be_in_viewport()
+            expect(page.locator("#report-launch")).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             if width == 1440:
                 page.screenshot(path=str(artifacts / f"report-{tab}.png"), animations="disabled")

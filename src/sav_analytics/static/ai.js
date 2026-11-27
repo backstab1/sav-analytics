@@ -427,7 +427,6 @@ document.querySelector("#questionnaire-apply").addEventListener("click", async (
     });
     closeSheet();
     renderProject();
-    void loadReportPreflight();
     showToast(`Анкета применена: ${plural(rowIds.length, "изменение", "изменения", "изменений")}`);
   } catch (error) {
     document.querySelector("#questionnaire-body").insertAdjacentHTML("afterbegin", `<p class="error">${escapeHtml(error.message)}</p>`);

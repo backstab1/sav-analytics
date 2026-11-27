@@ -15,7 +15,6 @@ const pickerElement = document.querySelector("#picker");
 let pickerKind = null;
 // Preflight держится до следующей правки конфигурации: он читает данные
 // целиком, а ревизия меняется только при записи.
-let preflightCache = { projectId: null, revision: null, report: null };
 // Разбор готового веса по переменной: тот же endpoint, что и в листе настроек.
 const readyWeightCache = new Map();
 
@@ -347,7 +346,6 @@ function setReportTab(tab) {
   // Редактор баннера, фильтра или веса относится к первой вкладке.
   closeAllInspectors();
   renderReportBlocks();
-  if (reportTab === "setup") void loadReportPreflight();
   writeRoute();
   return true;
 }
@@ -488,7 +486,6 @@ async function sendReportSettings(partial, { toast = null } = {}) {
     body: JSON.stringify(payload),
   });
   renderProject();
-  if (currentView === "reports") void loadReportPreflight();
   if (toast) showToast(toast);
   return currentProject;
 }

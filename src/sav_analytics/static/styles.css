@@ -540,7 +540,6 @@ p.library-empty { margin: 0; }
 .shell > .bld { grid-column: 2; grid-row: 1; height: auto; min-height: 0; }
 .coding-wrap .eyebrow { margin: 0; color: var(--c-ink-3); font-size: var(--t-micro); letter-spacing: .09em; text-transform: uppercase; }
 .coding-wrap h1 { margin: 0; font-size: var(--t-2xl); font-weight: 800; letter-spacing: -0.035em; }
-.coding-wrap .lead { margin: 0; color: var(--c-ink-3); font-size: var(--t-sm); max-width: 80ch; }
 .coding-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .coding-empty {
   display: grid; justify-items: center; gap: 10px; text-align: center;
@@ -643,7 +642,6 @@ p.library-empty { margin: 0; }
 }
 .analysis-wrap .eyebrow { margin: 0; color: var(--c-ink-3); font-size: var(--t-micro); letter-spacing: .09em; text-transform: uppercase; }
 .analysis-wrap h1 { margin: 0; font-size: var(--t-2xl); font-weight: 800; letter-spacing: -0.035em; }
-.analysis-wrap .lead { margin: 0; color: var(--c-ink-3); font-size: var(--t-sm); }
 .analysis-cards { display: grid; gap: 10px; }
 .wave-groups { display: grid; gap: 10px; }
 .wave-group h4 { margin: 0 0 4px; font-size: var(--t-sm); }
@@ -726,16 +724,8 @@ p.library-empty { margin: 0; }
 .canvas-head h1 {
   margin: 4px 0 0; font-size: var(--t-2xl); font-weight: 800; letter-spacing: -0.03em;
 }
-.canvas-head .lead {
-  margin: 5px 0 0; color: var(--c-ink-3);
-  font-size: var(--t-sm); line-height: 1.45;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* Ряд действий: сводка слева, разовые действия справа. Одна высота на
-   весь ряд — чипы и кнопки набраны одной пилюлей .stat / .pill. */
-.canvas-tools { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; min-height: 24px; }
-.canvas-tools-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.canvas-tools { min-width: 0; }
+.canvas-tools-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 
 /* Сводка проекта: она же фильтр по статусу. Чип «Все» снимает фильтр. */
 .summary { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
@@ -814,7 +804,7 @@ p.library-empty { margin: 0; }
 @media (min-width: 1081px) {
   .pane:has(.insp:not([hidden])) {
     display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 36%, 500px);
-    grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 14px;
+    grid-template-rows: auto minmax(0, 1fr); column-gap: 14px;
     background: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
   }
   .pane:has(.insp:not([hidden])) > .pane-body { display: contents; }
@@ -828,17 +818,8 @@ p.library-empty { margin: 0; }
     background: var(--c-surface); border: 1px solid var(--c-border); border-top: 0;
     border-radius: 0 0 var(--r-3) var(--r-3); box-shadow: var(--shadow-card);
   }
-  /* Полоса запуска «Ручного отчёта» — низ левой карточки, а не отдельный
-     серый брусок под ней. */
-  .pane:has(.insp:not([hidden])) > .launch:not([hidden]) {
-    grid-column: 1; grid-row: 3;
-    border: 1px solid var(--c-border); border-radius: 0 0 var(--r-3) var(--r-3);
-  }
-  .pane:has(.insp:not([hidden])):has(> .launch:not([hidden])) .pane-content {
-    border-radius: 0; box-shadow: none;
-  }
   .pane:has(.insp:not([hidden])) .insp-dock {
-    grid-column: 2; grid-row: 1 / 4; min-height: 0;
+    grid-column: 2; grid-row: 1 / -1; min-height: 0;
     background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-3);
     box-shadow: var(--shadow-card); overflow: clip;
   }
@@ -904,10 +885,8 @@ p.library-empty { margin: 0; }
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr); align-items: end;
 }
-.canvas:is([data-section="reports"], [data-section="data"]) .canvas-head { grid-column: 1; grid-row: 1; }
-.canvas:is([data-section="reports"], [data-section="data"]) .canvas-tools { grid-column: 2; grid-row: 1; }
+.canvas:is([data-section="reports"], [data-section="data"]) .canvas-head { grid-column: 1 / -1; grid-row: 1; }
 .canvas:is([data-section="reports"], [data-section="data"]) .pane { grid-column: 1 / -1; grid-row: 2; align-self: stretch; }
-.canvas-head .lead:empty { display: none; }
 
 .rep-tabs {
   display: inline-flex; gap: 2px; margin-left: 12px; padding: 2px;
@@ -1143,33 +1122,6 @@ button.prop-val:hover { background: transparent; transform: none; }
 }
 .recode-row-text small { font-size: var(--t-micro); color: var(--c-ink-3); }
 .recode-row-go { margin-left: auto; color: var(--c-ink-3); }
-
-/* ================================================================
-   ПОЛОСА ЗАПУСКА
-
-   Preflight перестал быть тем, что узнаёшь через минуту после нажатия
-   «Скачать»: вердикт стоит рядом с кнопкой сборки и обновляется на
-   каждый вход в раздел.
-   ================================================================ */
-.launch {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
-  padding: 10px 16px; background: var(--c-surface-soft);
-  border-top: 1px solid var(--c-border);
-}
-.launch[hidden] { display: none; }
-.launch-status { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.pf { display: flex; align-items: center; gap: 7px; font-size: var(--t-xs); color: var(--c-ink-2); }
-.pf i { width: 6px; height: 6px; border-radius: 50%; background: var(--c-ink-4); flex: 0 0 auto; }
-.pf.ok i { background: var(--c-brand-2); }
-.pf.warn i { background: #e0a800; }
-.pf.error { color: var(--c-danger); }
-.pf.error i { background: var(--c-danger); }
-.launch .btn { flex: 0 0 auto; }
-.launch .btn.ghost {
-  background: var(--c-surface); color: var(--c-ink); border: 1px solid var(--c-border);
-}
-.launch .btn.ghost:hover { background: var(--c-surface-soft); }
-.launch .btn:disabled { background: var(--c-ink-4); cursor: not-allowed; }
 
 /* ================================================================
    ПОПОВЕР ВЫБОРА
@@ -3456,9 +3408,15 @@ body.is-landing { background: #050807; }
 .conflict-dialog h3 { margin: 0 0 8px; }
 .conflict-dialog ul { margin: 6px 0 10px; padding-left: 18px; }
 .conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-/* Отменить и вернуть — пара узких пилюль рядом с «Выгрузкой». */
-.history-buttons { display: inline-flex; gap: 4px; margin-right: 6px; }
-.history-button { min-width: 30px; padding: 0 8px; font-size: var(--t-xs); line-height: 1; }
+/* История открытого проекта в общей шапке. */
+.history-buttons { display: inline-flex; flex: none; gap: 2px; }
+.project-chrome[hidden] ~ .history-buttons { display: none; }
+.history-button {
+  display: grid; place-items: center; width: 28px; height: 28px;
+  padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--c-ink-2);
+}
+.history-button svg { width: 17px; height: 17px; }
+.history-button:not(:disabled):hover { background: var(--c-surface-soft); color: var(--c-ink); transform: none; }
 .history-button:disabled { opacity: 0.4; cursor: default; }
 /* Модели «Анализа». */
 .model-list { display: grid; gap: 12px; }
@@ -3888,6 +3846,7 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
 .cq-code-actions { align-items: center; }
 .cq-code-actions .cq-reset { margin-left: auto; padding: 4px 8px; font-size: var(--t-xs); }
 .canvas:not([data-section="data"]) :is(#waves-pill, #tools-menu, #ai-jobs) { display: none !important; }
+.canvas:not([data-section="reports"]) :is(#launch-presentation, #launch-all-books) { display: none; }
 /* ИИ отчёт на узком экране: шапка карточки переносится, графики не распирают. */
 .ar-card, .ar-report-section, .ar-cards > *, .ar-question-card { min-width: 0; }
 .ar-question-card header { flex-wrap: wrap; row-gap: 4px; }
@@ -3983,13 +3942,6 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
   .weight-compare-table th:nth-child(2) { width: 62px; }
   .weight-compare-table th:nth-child(6) { width: 82px; }
 }
-/* Узкий экран: вердикт проверки — строкой сверху, кнопки — парой под ним. */
-@media (max-width: 640px) {
-  .launch { flex-wrap: wrap; row-gap: 8px; }
-  .launch-status { flex: 1 0 100%; }
-  .launch .toolbar-grow { display: none; }
-  .launch .btn { flex: 1 1 0; min-width: 0; }
-}
 /* Узкая шапка: название проекта сжимается с многоточием, а не выползает
    поверх ссылок; «Главная» дублирует логотип и на телефоне не нужна. */
 @media (max-width: 620px) {
@@ -4072,7 +4024,6 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
   .code-column { width: 74px; }
   .status-column { width: 22px; padding-left: 0; padding-right: 6px; }
   .status-column .status { font-size: 0; gap: 0; padding: 0; }
-  .canvas-tools-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: 0; }
   /* В шапке волна важнее названия проекта. */
   .chip-wave { flex: 0 0 auto; max-width: 132px; }
   .chip-wave svg:last-child { display: none; }
@@ -4089,9 +4040,6 @@ td .q-title:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(-
 @media (max-width: 620px) {
   .wave-switch-wrap { flex: 0 1 auto; min-width: 0; }
   .chip-wave { flex: 0 1 auto; min-width: 0; max-width: 100%; }
-}
-@media (max-width: 620px) {
-  .canvas-tools-actions { max-width: 100%; min-width: 0; row-gap: 6px; }
 }
 @media (max-width: 620px) {
   /* История сборок: время, состав и ссылки — друг под другом. */

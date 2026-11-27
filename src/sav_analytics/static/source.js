@@ -94,7 +94,6 @@ document.querySelector("#wave-apply").addEventListener("click", async () => {
     waveFile = null;
     closeSheet();
     renderProject();
-    void loadReportPreflight();
     showToast("Данные проекта заменены новой волной");
   } catch (error) {
     body.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>` + body.innerHTML;
