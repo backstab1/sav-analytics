@@ -76,7 +76,9 @@ def build_live_table(
         data = counts_report_data(data)
     recording = RecordingSheet()
     valid = sheet == "filter"
-    chosen = data.filter_questions if valid else data.questions
+    # Режим экрана меняет знаменатель, а не состав выбранных вопросов.
+    # Отбор вопросов для листа topline_filter остаётся в сборщике книги.
+    chosen = data.questions
     entries: list[StatisticalAuditEntry] = []
     positions = write_topline(
         recording,
