@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import logging
 import re
 import time
 from collections.abc import AsyncIterator, MutableMapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -52,6 +53,7 @@ from .routers import (
     report_books,
     report_settings,
     reports,
+    survey_programming,
     table_reports,
     tables,
     waves,
@@ -62,7 +64,22 @@ from .routers import (
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(get_settings())
-    yield
+    cleanup = asyncio.create_task(expire_survey_drafts())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup
+
+
+async def expire_survey_drafts() -> None:
+    while True:
+        await asyncio.sleep(900)
+        try:
+            await asyncio.to_thread(survey_programming.purge_expired, get_settings())
+        except Exception:  # noqa: BLE001
+            logger.exception("Survey draft cleanup failed")
 
 
 app = FastAPI(title="sav-analytics API", version="0.1.0", lifespan=lifespan)
@@ -112,6 +129,8 @@ async def request_context(request: Request, call_next):
             metrics.observe_request(
                 request.method, response.status_code, time.perf_counter() - started
             )
+        if request.url.path.startswith("/api/survey-programming"):
+            response.headers["Cache-Control"] = "no-store"
         return response
     finally:
         reset_expected_revision(token)
@@ -292,6 +311,7 @@ for router in (
     autoreport.router,
     waves.router,
     demo_requests.router,
+    survey_programming.router,
 ):
     app.include_router(router)
 

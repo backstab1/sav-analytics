@@ -2380,14 +2380,6 @@ body.is-question-dragging { cursor: grabbing; user-select: none; }
    ================================================================ */
 
 /* ---------- Экраны в шапке (прижаты вправо через .bar-grow) ---------- */
-.survey-programming-badge {
-  display: inline-block; padding: 5px 10px; border-radius: var(--r-pill);
-  background: var(--c-brand-tint); color: var(--c-brand);
-  font-size: var(--t-xs); font-weight: 600; white-space: nowrap;
-}
-@container (max-width: 190px) {
-  .survey-programming-badge { display: none; }
-}
 .screens { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .screens .nav-action {
   padding: 6px 12px; border-radius: var(--r-pill);

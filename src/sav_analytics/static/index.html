@@ -6,8 +6,9 @@
     <title>sav-analytics</title>
     <link rel="stylesheet" href="/fonts.css?v=20261010-p4" />
     <link rel="stylesheet" href="/auth.css?v=20261016-ui" />
-    <link rel="stylesheet" href="/styles.css?v=20261127-survey-badge" />
+    <link rel="stylesheet" href="/styles.css?v=20261129-survey-programming" />
     <link rel="stylesheet" href="/workspace.css?v=20261127-section-heads" />
+    <link rel="stylesheet" href="/survey-programming.css?v=20261130-library" />
     <link rel="stylesheet" href="/research-workspace.css?v=20261127-review" />
   </head>
   <body>
@@ -58,9 +59,8 @@
         </div>
       </div>
 
-      <div class="bar-grow">
-        <span class="survey-programming-badge">ИИ-программинг анкет (скоро)</span>
-      </div>
+      <div class="bar-grow"></div>
+
 
       <div class="history-buttons" role="group" aria-label="История изменений">
         <button id="undo-change" class="history-button" type="button" disabled aria-label="Отменить" title="Отменить (Ctrl+Z)">
@@ -374,6 +374,7 @@
                   <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 4.5h12v8H9l-3.5 3v-3H4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M7 7.5h6M7 10h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
                   <span>Открытые вопросы</span>
                 </button>
+                <button class="rail-item" data-view="survey" type="button"><span class="survey-nav-icon" aria-hidden="true">▤</span><span>Нейрокодировщик</span></button>
               </div>
             </nav>
 
@@ -1056,6 +1057,81 @@
               </div>
             </section>
 
+            <section id="section-survey" hidden>
+    <div id="survey-programming" class="survey-programming" aria-labelledby="survey-programming-title">
+      <header class="survey-head">
+        <div>
+          <h1 id="survey-programming-title">Нейрокодировщик</h1>
+          <p>Анкеты для Survey Studio</p>
+        </div>
+
+      </header>
+      <aside class="survey-tools" aria-label="Мои анкеты">
+        <h2>Мои анкеты</h2>
+        <button id="survey-new" type="button" class="secondary">+ Новая анкета</button>
+        <div id="survey-draft-list" class="survey-draft-list"></div>
+        <p class="survey-list-note">Черновики хранятся 7 дней</p>
+      </aside>
+      <div id="survey-intro" class="survey-intro">
+        <h2>С чего начнём анкету?</h2>
+        <p>Опишите исследование или загрузите готовый документ. Если деталей не хватит, нейрокодировщик задаст вопросы в чате.</p>
+      </div>
+      <p id="survey-error" class="survey-notice error" role="alert" hidden></p>
+      <p id="survey-progress" class="survey-notice" role="status" hidden></p>
+      <form id="survey-source" class="survey-source">
+        <fieldset class="survey-modes">
+          <legend>Как задать анкету</legend>
+          <label><input type="radio" name="survey-mode" value="description" checked /><span><strong>Описать задачу</strong><small>Свободный текст</small></span></label>
+          <label><input type="radio" name="survey-mode" value="brief" /><span><strong>Заполнить бриф</strong><small>По готовым полям</small></span></label>
+          <label><input type="radio" name="survey-mode" value="file" /><span><strong>Загрузить анкету</strong><small>Документ с вопросами</small></span></label>
+        </fieldset>
+        <label id="survey-description-fields">Описание анкеты
+          <textarea id="survey-description" rows="9" maxlength="250000" placeholder="Например, исследование опыта покупателей интернет-магазина.&#10;&#10;Кого опрашиваем и что хотим узнать? Какие вопросы нужно задать? Укажите условия отбора, переходы и правила повторения вопросов."></textarea>
+          <small>Для MaxDiff и конджойнта добавьте карточки, наборы и порядок показов из дизайна исследования.</small>
+        </label>
+        <div id="survey-brief-fields" class="survey-brief" hidden>
+          <label>Название и цель <input id="survey-brief-goal" maxlength="6000" placeholder="Что нужно узнать" /></label>
+          <label>Аудитория и отбор <input id="survey-brief-audience" maxlength="6000" placeholder="Кто может участвовать" /></label>
+          <label>Вопросы и варианты ответов <textarea id="survey-brief-questions" rows="5" maxlength="200000" placeholder="Блоки, формулировки и коды ответов"></textarea></label>
+          <label>Правила и дизайн <textarea id="survey-brief-logic" rows="4" maxlength="37000" placeholder="Переходы, ротация, циклы, дизайн MaxDiff или конджойнта"></textarea></label>
+        </div>
+        <label id="survey-file-fields" class="survey-upload" hidden><span class="survey-upload-symbol" aria-hidden="true">↑</span><strong id="survey-file-name">Выберите файл анкеты</strong>
+          <input id="survey-file" type="file" accept=".doc,.docx,.pdf,.txt" />
+          <small>DOC, DOCX, PDF с текстовым слоем или TXT. До 30 МБ.</small>
+        </label>
+        <div class="survey-consent">
+          <p id="survey-consent-info"></p>
+          <button type="submit" id="survey-submit">Согласиться и запрограммировать</button>
+        </div>
+      </form>
+      <section id="survey-active" class="survey-active" aria-label="Черновик анкеты" hidden>
+        <section class="survey-chat" aria-labelledby="survey-chat-title">
+          <h3 id="survey-chat-title">Уточнения и правки</h3>
+          <div id="survey-chat-messages" class="survey-chat-messages" role="log" aria-label="Переписка"></div>
+          <form id="survey-chat-form" class="survey-chat-form">
+            <label for="survey-message">Правка или ответ на уточнение</label>
+            <textarea id="survey-message" rows="3" maxlength="12000" required placeholder="Например, после ответа «Нет» на Q2 завершить опрос"></textarea>
+            <p id="survey-reconsent" hidden></p>
+            <button id="survey-send" type="submit">Отправить</button>
+          </form>
+        </section>
+        <section class="survey-result" aria-labelledby="survey-result-title">
+          <h2 id="survey-result-title">Анкета</h2>
+          <p id="survey-result-status" role="status"></p>
+          <ul id="survey-findings" class="survey-findings" hidden></ul>
+          <div id="survey-outline" class="survey-outline"></div>
+          <details id="survey-preview" hidden>
+            <summary>Посмотреть код</summary>
+            <pre id="survey-json" tabindex="0"></pre>
+          </details>
+          <a id="survey-download" class="survey-download" hidden>Скачать JSON</a>
+          <p class="survey-expires" id="survey-expires"></p>
+          <p class="survey-validation-note">Проверены структура JSON и синтаксис скриптов. Логику сверяет ИИ. Тестовое прохождение в Survey Studio потребуется после импорта.</p>
+        </section>
+      </section>
+    </div>
+            </section>
+
             <!-- ИИ отчёт (PQ.18): бриф → план → отчёт. Числа считает ядро,
                  текст пишет модель; см. core/autoreport.py. -->
             <section id="section-aireport" class="soon" hidden>
@@ -1364,6 +1440,7 @@
     <script src="/autoreport.js?v=20261127-research" defer></script>
     <script src="/landing.js?v=20261001-landing" defer></script>
     <script src="/demo-request.js?v=20261001-landing" defer></script>
+    <script src="/survey-programming.js?v=20261130-library" defer></script>
     <script src="/boot.js?v=20261015-account" defer></script>
   </body>
 </html>
