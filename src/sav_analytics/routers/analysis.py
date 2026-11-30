@@ -11,6 +11,7 @@ from ..api_schemas import (
     AnalysisCardCreate,
     AnalysisModelCreate,
     GaborGrangerRequest,
+    ScaleAnalysisRequest,
     TurfRequest,
     VanWestendorpRequest,
 )
@@ -21,6 +22,24 @@ from ..repository import InvalidUploadError, ProjectNotFoundError, ProjectReposi
 router = APIRouter(
     prefix="/api/projects/{project_id}/analysis", tags=["analysis"], route_class=ProjectRoute
 )
+
+
+@router.post("/scales/{method}")
+def run_scale_analysis(
+    project_id: UUID,
+    method: Literal["reliability", "pca", "paired"],
+    request: ScaleAnalysisRequest,
+    repository: Annotated[ProjectRepository, Depends(get_repository)],
+) -> dict:
+    from ..core.scale_analysis import analysis_bundle, scale_analysis
+
+    result = _method(
+        project_id, repository,
+        lambda path, project: scale_analysis(
+            path, project, method, request.codes, request.components,
+        ),
+    )
+    return {"result": result, "download": analysis_bundle(result)}
 
 
 @router.get("/cards")

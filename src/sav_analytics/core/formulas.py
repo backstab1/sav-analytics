@@ -468,7 +468,8 @@ def read_project_frame(
     frame = _read_sav(path, usecols)
     if wave_filter is not None and wave_filter[0] in frame.columns:
         variable, value = wave_filter
-        frame = frame[frame[variable].map(lambda item: _same_wave(item, value))]
+        matches = frame[variable].map(lambda item: _same_wave(item, value)).astype(bool)
+        frame = frame.loc[matches]
         if extra_wave_column:
             frame = frame.drop(columns=[variable])
     computed: set[str] = set()

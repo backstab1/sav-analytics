@@ -27,6 +27,9 @@ const ANALYSIS_TOOLS = {
   variable: { pane: "variable", title: "Профиль переменной", subtitle: "Распределение, пропуски и описательные статистики" },
   association: { pane: "association", title: "Связь двух переменных", subtitle: "Тест по типам переменных, эффект и поправка Benjamini–Hochberg" },
   models: { pane: "models", title: "Регрессия и драйверы", subtitle: "Линейная и логистическая модель, важность драйверов" },
+  reliability: { pane: "scales", title: "Надёжность шкалы", subtitle: "Альфа Кронбаха и диагностика пунктов" },
+  pca: { pane: "scales", title: "Главные компоненты (PCA)", subtitle: "Структура связей числовых вопросов и объяснённая дисперсия" },
+  paired: { pane: "scales", title: "Парное сравнение оценок", subtitle: "Две оценки одних и тех же респондентов" },
   turf: { pane: "method", title: "TURF", subtitle: "Охват портфеля вариантов" },
   "van-westendorp": { pane: "method", title: "Van Westendorp", subtitle: "Ценовая чувствительность по четырём вопросам о цене" },
   "gabor-granger": { pane: "method", title: "Gabor–Granger", subtitle: "Спрос и выручка по ценовым ступеням" },
@@ -98,6 +101,7 @@ function openAnalysisTool(tool) {
   if (tool === "variable") void describeVariable();
   if (tool === "association") void loadAnalysisCards();
   if (tool === "models") void loadAnalysisModels();
+  if (spec.pane === "scales") openScaleAnalysis(tool);
   if (spec.pane === "method") {
     document.querySelector("#method-kind").value = tool;
     document.querySelector("#method-hint").textContent = METHOD_HINTS[tool];

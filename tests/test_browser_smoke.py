@@ -2437,6 +2437,57 @@ def test_price_methods_are_run_from_the_analysis_section(
     expect(result).to_contain_text("Цена наибольшей выручки", timeout=UI_TIMEOUT)
 
 
+def test_scale_analysis_windows_validate_calculate_and_download(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "scales.sav"
+    pyreadstat.write_sav(
+        pd.DataFrame({"BEFORE": range(40), "AFTER": [i + i % 3 for i in range(40)]}),
+        source,
+        column_labels={"BEFORE": "Первая оценка", "AFTER": "Вторая оценка"},
+        variable_measure={"BEFORE": "scale", "AFTER": "scale"},
+    )
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    _open_project(page, live_server, source)
+    result = page.locator("#scale-result")
+    download = page.locator("#scale-download")
+    error = page.locator("#scale-error")
+    for tool, marker in (("reliability", "Диагностика пунктов"),
+                         ("pca", "Нагрузки компонентов")):
+        _open_analysis_tool(page, tool)
+        page.click("#run-scale")
+        expect(error).to_be_visible()
+        page.fill("#scale-search", "первая")
+        expect(page.locator("#scale-questions label:visible")).to_have_count(1)
+        page.check("#scale-questions input[value='BEFORE']")
+        page.fill("#scale-search", "вторая")
+        page.check("#scale-questions input[value='AFTER']")
+        expect(page.locator("#scale-count")).to_contain_text("Выбрано 2")
+        page.click("#run-scale")
+        expect(result).to_contain_text(marker, timeout=UI_TIMEOUT)
+        expect(result).to_contain_text("Полных ответов: 40")
+        expect(download).to_be_enabled()
+        page.uncheck("#scale-questions input[value='AFTER']")
+        expect(download).to_be_disabled()
+        expect(result).to_contain_text("Параметры изменены")
+
+    _open_analysis_tool(page, "paired")
+    page.select_option("#scale-first", "BEFORE")
+    page.select_option("#scale-second", "BEFORE")
+    page.click("#run-scale")
+    expect(error).to_have_text("Выберите две разные оценки.")
+    page.select_option("#scale-second", "AFTER")
+    page.click("#run-scale")
+    expect(result).to_contain_text("95% ДИ: верхняя граница", timeout=UI_TIMEOUT)
+    with page.expect_download() as pending:
+        download.click()
+    with ZipFile(pending.value.path()) as archive:
+        assert set(archive.namelist()) == {"analysis.xlsx", "statistics.txt"}
+        assert "Разность: вторая − первая" in archive.read("statistics.txt").decode()
+    assert not errors
+
+
 def test_open_answers_are_coded_by_ai_and_by_hand(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
@@ -3032,7 +3083,10 @@ def test_project_windows_visual_review_except_tables(
     capture("ready-weight")
     page.keyboard.press("Escape")
     _open_view(page, "analysis")
-    for tool in ("variable", "association", "models", "turf", "van-westendorp", "gabor-granger"):
+    for tool in (
+        "variable", "association", "models", "turf", "van-westendorp", "gabor-granger",
+        "reliability", "pca", "paired",
+    ):
         _open_analysis_tool(page, tool)
         capture(f"analysis-{tool}")
     page.keyboard.press("Escape")

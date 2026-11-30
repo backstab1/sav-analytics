@@ -1,0 +1,14 @@
+#scale-fields { display: grid; gap: 16px; }
+#scale-fields fieldset { min-width: 0; }
+#scale-questions label[hidden] { display: none; }
+#scale-download { margin-bottom: 16px; }
+.scale-card { display: block; min-width: 0; }
+.scale-card p { line-height: 1.6; overflow-wrap: anywhere; }
+.scale-card h4 { margin: 24px 0 12px; }
+.scale-card details { margin-top: 20px; }
+.scale-card summary { cursor: pointer; }
+.scale-table-wrap { max-width: 100%; overflow-x: auto; }
+.scale-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.scale-table th, .scale-table td { padding: 10px 12px; border-bottom: 1px solid var(--c-border); text-align: right; }
+.scale-table th { background: var(--c-surface-soft); font-weight: 600; }
+.scale-table th:first-child, .scale-table td:first-child { text-align: left; min-width: 180px; overflow-wrap: anywhere; }
