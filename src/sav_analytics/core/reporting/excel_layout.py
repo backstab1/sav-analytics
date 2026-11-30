@@ -343,6 +343,7 @@ def _write_question_rows(
         return row
     if is_multiple(question):
         answered = answered_mask(frame, question)
+        row = _write_valid_base_row(context, row, answered)
         options = response_options(question, variables, frame)
         keys = [option["key"] for option in options]
         for option in options:

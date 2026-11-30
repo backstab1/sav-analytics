@@ -479,3 +479,24 @@ def test_live_top_and_bottom_can_be_inverted(tmp_path: Path) -> None:
     # Коды 1 и 2 — у двух из шести; 4 и 5 — у трёх из шести.
     assert rows["Top-2"]["cells"][0]["value"] == pytest.approx(2 / 6 * 100)
     assert rows["Bottom-2"]["cells"][0]["value"] == pytest.approx(3 / 6 * 100)
+
+
+def test_answered_view_keeps_complete_questions_and_shows_each_column_base(tmp_path: Path) -> None:
+    from sav_analytics.core.sav_reader import inspect_sav
+
+    source = tmp_path / "bases.sav"
+    write_fixture(source)
+    inspection = inspect_sav(source).to_dict()
+    project = {"name": "Базы", "inspection": inspection,
+               "configuration": {"questions": inspection["questions"], "recodings": [],
+                                 "banners": [], "filters": []}}
+    blocks = [{"label": "Пол", "sources": [{"kind": "question", "ref": "Q1"}]}]
+    table = build_live_table(source, project, questions=["Q1", "Q2", "Q3"],
+                             blocks=blocks, sheet="filter")
+    assert [q["code"] for q in table["questions"]] == ["Q1", "Q2", "Q3"]
+    # Независимый подсчёт четырёх строк фикстуры: Q2 отсутствует у второй женщины.
+    expected = {"Q1": [4, 2, 2], "Q2": [3, 2, 1], "Q3": [4, 2, 2]}
+    for question in table["questions"]:
+        base = next(row for row in question["rows"] if row["label"] == "Валидная база, N")
+        assert [cell["value"] for cell in base["cells"]] == expected[question["code"]]
+    assert project["configuration"]["questions"] == inspection["questions"]

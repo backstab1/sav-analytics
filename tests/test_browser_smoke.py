@@ -984,6 +984,15 @@ def test_tables_section_shows_the_numbers_of_the_workbook(
     expect(page.locator("#bld-view-value")).to_be_hidden()
     page.keyboard.press("Escape")
 
+    page.click("#bld-view")
+    page.click('.bld-seg[data-for="bld-sheet"] button[data-value="filter"]')
+    expect(table).to_contain_text("BRAND", timeout=UI_TIMEOUT)
+    valid_base = table.locator("tbody tr", has_text="Валидная база, N")
+    expect(valid_base.locator("td.bld-val")).to_have_text(["240", "120", "120"])
+    expect(first.first).to_have_text("67")
+    page.click('.bld-seg[data-for="bld-sheet"] button[data-value="main"]')
+    page.keyboard.press("Escape")
+
     # Вторая галочка — второй блок рядом, а не пара: вложение задаётся явно
     # кнопкой на отмеченной переменной.
     page.check('#bld-cols-tree .bld-check[data-code="BRAND"]')
