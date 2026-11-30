@@ -200,3 +200,13 @@ audit_log = sa.Table(
     sa.Column("ip", sa.String(64), nullable=True),
     sa.Column("details", sa.Text, nullable=True),
 )
+
+survey_drafts = sa.Table(
+    "survey_drafts",
+    metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("owner", sa.String(36), nullable=False, index=True),
+    sa.Column("expires_at", Timestamp, nullable=False, index=True),
+    sa.Column("turn", sa.Integer, nullable=False),
+    sa.Column("document", sa.Text, nullable=False),
+)

@@ -133,6 +133,41 @@ def _open_view(page: Page, view: str) -> None:
         _open_report_tab(page, "setup")
 
 
+def test_survey_library_keeps_drafts_and_editor_in_one_viewport(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    project = page.request.post(f"{live_server}/api/projects", multipart={
+        "name": "Проект с анкетой",
+        "file": {"name": source.name, "mimeType": "application/octet-stream",
+                 "buffer": source.read_bytes()},
+    })
+    assert project.ok, project.text()
+    page.goto(f"{live_server}/#/projects/{project.json()['id']}/data")
+    expect(page.locator("#workspace")).to_be_visible(timeout=UI_TIMEOUT)
+    saved = {"id": "test-draft", "name": "Тестовая анкета", "status": "clarification"}
+    page.route("**/api/survey-programming", lambda route: route.fulfill(json={
+        "configured": True, "provider": "test.invalid", "drafts": [saved],
+    }))
+    page.route("**/api/survey-programming/test-draft", lambda route: route.fulfill(json={
+        **saved, "messages": [{"role": "assistant", "text": "Уточните аудиторию"}],
+        "questionnaire": None, "errors": [], "warnings": [], "version": 0,
+        "expires_at": "2026-12-07T00:00:00Z",
+    }))
+    _open_view(page, "survey")
+    entry = page.get_by_role("button", name="Тестовая анкета Нужны уточнения")
+    expect(entry).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("Уточните аудиторию")).to_be_visible()
+    page.locator("#survey-new").click()
+    expect(entry).to_be_visible()
+    expect(page.locator("#survey-description")).to_be_visible()
+    expect(page.locator("#survey-submit")).to_be_in_viewport()
+    assert page.locator("#section-survey").evaluate("el => el.scrollHeight === el.clientHeight")
+    entry.click()
+    expect(page.get_by_text("Уточните аудиторию")).to_be_visible()
+
+
 def _open_report_tab(page: Page, tab: str) -> None:
     """Открыть вкладку «Ручного отчёта»: setup — веса, баннеры, фильтры;
     metrics — настройка показателей."""
@@ -2932,7 +2967,7 @@ def test_project_settings_navigation_is_hierarchical_and_collapsible(
     page.on("request", lambda request: requests.append(request.url))
     assert page.locator("#section-nav button[data-view]").evaluate_all(
         "buttons => buttons.map(button => button.dataset.view)"
-    ) == ["data", "tables", "analysis", "reports", "aireport", "text"]
+    ) == ["data", "tables", "analysis", "reports", "aireport", "text", "survey"]
     expect(page.locator(".rail-cap-ai")).to_have_text("ИИ инструменты")
     expect(page.locator('[data-view="text"]')).to_have_text("Открытые вопросы")
     expect(page.locator(".rail-branch #report-tabs")).to_have_count(1)

@@ -653,7 +653,7 @@ function syncSectionChrome(view) {
 // Разделы проекта по макету v8. «Данные» и «Отчёты» живут на холсте,
 // «Данные» и «Отчёты» живут на общем холсте, остальные разделы — своими
 // секциями во второй колонке оболочки.
-const SECTION_VIEWS = ["data", "tables", "analysis", "text", "reports", "aireport"];
+const SECTION_VIEWS = ["data", "tables", "analysis", "text", "reports", "aireport", "survey"];
 const CANVAS_VIEWS = ["data", "reports"];
 
 function setView(view) {
@@ -674,6 +674,8 @@ function setView(view) {
   document.querySelector("#section-analysis").hidden = view !== "analysis";
   document.querySelector("#section-text").hidden = view !== "text";
   document.querySelector("#section-aireport").hidden = view !== "aireport";
+  document.querySelector("#section-survey").hidden = view !== "survey";
+  if (view === "survey") window.SurveyProgramming?.open();
   syncSectionChrome(view);
   if (onCanvas) {
     renderSectionHead(view);
