@@ -108,14 +108,19 @@ def resolve_variable(
             raise AssociationError(str(exc)) from exc
         return _categorical(label, resolved["categories"], frame.index, series)
     if question["question_type"] in NUMERIC_TYPES:
-        numeric = pd.to_numeric(series, errors="coerce")
-        # Исключённые ответы шкалы («затрудняюсь») в средние не идут, как в отчёте.
-        special = pd.to_numeric(pd.Series(question.get("special_values") or []), errors="coerce")
-        numeric = numeric.mask(numeric.isin(special.dropna()))
-        return Variable(label=label, kind="numeric", series=numeric.astype(float))
+        return Variable(
+            label=label, kind="numeric", series=numeric_analysis_series(series, question)
+        )
     raise AssociationError(
         f"{question['code']}: связь считается для одиночного выбора, шкалы и числового вопроса."
     )
+
+
+def numeric_analysis_series(series: pd.Series, question: dict[str, Any]) -> pd.Series:
+    """Числовой ряд после исключения кодов «не применимо» вызывающей стороной."""
+    numeric = pd.to_numeric(series, errors="coerce")
+    special = pd.to_numeric(pd.Series(question.get("special_values") or []), errors="coerce")
+    return numeric.mask(numeric.isin(special.dropna())).astype(float)
 
 
 def _categorical(

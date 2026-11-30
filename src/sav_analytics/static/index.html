@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/workspace.css?v=20261127-section-heads" />
     <link rel="stylesheet" href="/survey-programming.css?v=20261130-library" />
     <link rel="stylesheet" href="/research-workspace.css?v=20261127-review" />
+    <link rel="stylesheet" href="/scale-analysis.css?v=20261129-scales" />
   </head>
   <body>
     <!-- ================================================================
@@ -1007,6 +1008,25 @@
                   </button>
                 </div>
 
+                <h2 class="aw-group-title">Шкалы и повторные измерения</h2>
+                <div class="aw-tiles">
+                  <button class="aw-tile" type="button" data-analysis-tool="reliability">
+                    <span class="aw-tile-icon" aria-hidden="true">α</span>
+                    <span class="aw-tile-text"><strong>Надёжность шкалы</strong><span>Согласованность нескольких пунктов: альфа Кронбаха и вклад каждого вопроса.</span></span>
+                    <span class="aw-tile-meta">Excel и аудит</span>
+                  </button>
+                  <button class="aw-tile" type="button" data-analysis-tool="pca">
+                    <span class="aw-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 20L20 4M4 4l16 16M3 12h18" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span>
+                    <span class="aw-tile-text"><strong>Главные компоненты</strong><span>PCA: выделить основные направления различий в наборе числовых вопросов.</span></span>
+                    <span class="aw-tile-meta">Excel и аудит</span>
+                  </button>
+                  <button class="aw-tile" type="button" data-analysis-tool="paired">
+                    <span class="aw-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M6 7h12M6 17h12M14 3l4 4-4 4M10 13l-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    <span class="aw-tile-text"><strong>Парное сравнение</strong><span>Две оценки тех же респондентов: изменение среднего и доверительный интервал.</span></span>
+                    <span class="aw-tile-meta">Excel и аудит</span>
+                  </button>
+                </div>
+
                 <h2 class="aw-group-title">Методы исследования</h2>
                 <div class="aw-tiles">
                   <button class="aw-tile" type="button" data-analysis-tool="turf">
@@ -1374,6 +1394,24 @@
         <div class="aw-result"><div id="model-list" class="model-list" aria-live="polite"></div></div>
       </section>
 
+      <section class="aw-pane" data-pane="scales" hidden>
+        <form id="scale-form" class="aw-setup">
+          <div class="aw-setup-body">
+            <p id="scale-hint" class="aw-hint"></p>
+            <div id="scale-fields"></div>
+            <p id="scale-population" class="aw-hint"></p>
+            <p class="aw-hint">Пропуски и спецответы исключаются целыми строками. Нужно от 30 полных ответов и эффективных наблюдений. Результат доступен для скачивания, в проекте не сохраняется.</p>
+            <p id="scale-error" class="error" role="alert" hidden></p>
+          </div>
+          <div class="aw-setup-foot"><button id="run-scale" type="submit">Посчитать</button></div>
+        </form>
+        <div class="aw-result">
+          <p id="scale-status" role="status"></p>
+          <button id="scale-download" class="secondary" type="button" hidden disabled>Скачать Excel и аудит</button>
+          <div id="scale-result" aria-live="polite"></div>
+        </div>
+      </section>
+
       <section class="aw-pane" data-pane="method" hidden>
         <form id="method-form" class="aw-setup">
           <div class="aw-setup-body">
@@ -1431,7 +1469,8 @@
     <script src="/picker.js?v=20261010-wave-weights" defer></script>
     <script src="/banner.js?v=20261010-wave-weights" defer></script>
     <script src="/formulas.js?v=20260930-question-tune" defer></script>
-    <script src="/analysis.js?v=20261016-ui" defer></script>
+    <script src="/analysis.js?v=20261129-scales" defer></script>
+    <script src="/scale-analysis.js?v=20261129-scales" defer></script>
     <script src="/coding.js?v=20261127-review" defer></script>
     <script src="/select-search.js?v=20260930-question-tune" defer></script>
     <script src="/history.js?v=20260930-question-tune" defer></script>

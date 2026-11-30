@@ -8,6 +8,11 @@ from pydantic import BaseModel, Field, model_validator
 from .core.models import QuestionType, VariableRole
 
 
+class ScaleAnalysisRequest(BaseModel):
+    codes: list[str] = Field(min_length=2, max_length=30)
+    components: int = Field(default=2, ge=1, le=30)
+
+
 class ProjectRename(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
