@@ -2,17 +2,35 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from .ai_jobs import JobFailure, Progress
 from .assistant.autoreport import request_plan, request_texts
 from .assistant.models import ChatModel, ModelError
+from .configuration_revision import ConfigurationConflictError
 from .core import autoreport
 from .core.reporting.live import build_live_table
 from .core.reporting.models import ReportError
 from .core.weight_validation import WeightNotUsableError, ensure_project_weight_usable
 from .repository import InvalidUploadError, ProjectNotFoundError, ProjectRepository
+
+
+def _check_inputs(current: dict, original: dict) -> None:
+    if autoreport.report_inputs(current) != autoreport.report_inputs(original):
+        raise JobFailure(
+            "Бриф или план изменились. Запустите задачу с актуальными настройками.",
+            "AUTOREPORT_CONFLICT",
+        )
+
+
+def _check_revision(project: dict, revision: int) -> None:
+    if project["configuration"]["revision"] != revision:
+        raise JobFailure(
+            "Настройки проекта изменились после запуска. Соберите отчёт заново.",
+            "AUTOREPORT_CONFLICT",
+        )
 
 
 def _project(repository: ProjectRepository, project_id: UUID) -> dict:
@@ -47,15 +65,18 @@ def run_plan(
     plan, clarifications, warnings = autoreport.validate_plan(project, proposal)
     if not plan["sections"]:
         raise JobFailure("Модель не предложила ни одного раздела с вопросами массива.")
-    state = autoreport.load(directory)
-    state["plan"] = plan
-    # Отвеченные уточнения остаются: модель их уже учла.
-    answered = [item for item in state["clarifications"] if state["answers"].get(item["id"])]
-    offset = len(answered)
-    state["clarifications"] = answered + [
-        {**item, "id": f"q{offset + index + 1}"} for index, item in enumerate(clarifications)
-    ]
-    autoreport.save(directory, state)
+    progress(0, 1, "Сохраняем план отчёта")
+    with repository.edit_autoreport(project_id) as (current_project, current):
+        _check_inputs(current, state)
+        _check_revision(current_project, project["configuration"]["revision"])
+        current["plan"] = plan
+        answered = [
+            item for item in current["clarifications"] if current["answers"].get(item["id"])
+        ]
+        current["clarifications"] = answered + [
+            {**item, "id": f"q{len(answered) + index + 1}"}
+            for index, item in enumerate(clarifications)
+        ]
     return {"sections": len(plan["sections"]), "warnings": warnings,
             "clarifications": len(clarifications)}
 
@@ -86,21 +107,28 @@ def run_build(
         project, banner_id = repository.apply_autoreport_setup(
             project_id, plan["banner"], plan.get("weight")
         )
+    except ConfigurationConflictError as exc:
+        raise JobFailure(str(exc), "AUTOREPORT_CONFLICT") from exc
     except (ProjectNotFoundError, InvalidUploadError) as exc:
         raise JobFailure(f"План не применился к проекту: {exc}") from exc
 
-    tables: dict[str, list[dict[str, Any]]] = {}
-    first_live = None
-    for index, section in enumerate(plan["sections"], start=1):
-        progress(index, total_steps, f"Считаем раздел «{section['title']}»")
-        try:
-            live = build_live_table(
-                source, project, questions=section["questions"], banner_id=banner_id
-            )
-        except ReportError as exc:
-            raise JobFailure(f"Раздел «{section['title']}» не посчитался: {exc}") from exc
-        first_live = first_live or live
-        tables[section["id"]] = autoreport.table_numbers(live)
+    revision = project["configuration"]["revision"]
+    configuration_key = {
+        "version": autoreport.CALCULATION_VERSION,
+        "revision": revision,
+        "source_sha256": project["source"]["sha256"],
+        "plan": plan,
+    }
+    checkpoint = state.get("calculation") or {}
+    if checkpoint.get("key") == configuration_key:
+        tables = checkpoint["tables"]
+        method = checkpoint["method"]
+    else:
+        tables, method = _calculate(source, project, plan, banner_id, progress, total_steps)
+        with repository.edit_autoreport(project_id) as (current_project, current):
+            _check_inputs(current, state)
+            _check_revision(current_project, revision)
+            current["calculation"] = {"key": configuration_key, "tables": tables, "method": method}
 
     progress(total_steps - 2, total_steps, "Модель пишет выводы")
     sections_for_model = [
@@ -120,16 +148,44 @@ def run_build(
         raise JobFailure(f"Модель не ответила: {exc}", "AI_PROVIDER_ERROR") from exc
 
     progress(total_steps - 1, total_steps, "Собираем отчёт")
-    state = autoreport.load(directory)
-    state["report"] = autoreport.assemble_report(
-        state.get("report"),
-        plan,
-        tables,
-        texts,
-        autoreport.method_text(project, first_live, plan),
-        int(project["configuration"]["revision"]),
-        set(overwrite),
-    )
-    autoreport.save(directory, state)
-    warnings = sum(len(section["warnings"]) for section in state["report"]["sections"])
+    with repository.edit_autoreport(project_id) as (current_project, current):
+        _check_inputs(current, state)
+        _check_revision(current_project, revision)
+        if current.get("report") != state.get("report"):
+            raise JobFailure(
+                "Отчёт изменился во время сборки. Запустите сборку повторно с учётом правок.",
+                "AUTOREPORT_CONFLICT",
+            )
+        report = autoreport.assemble_report(
+            current.get("report"), plan, tables, texts, method, revision, set(overwrite),
+        )
+        report["inputs"] = autoreport.report_inputs(state)
+        report["source_sha256"] = configuration_key["source_sha256"]
+        current["report"] = report
+    warnings = sum(len(section["warnings"]) for section in report["sections"])
     return {"sections": len(plan["sections"]), "unverified_numbers": warnings}
+
+
+def _calculate(
+    source: Path,
+    project: dict,
+    plan: dict,
+    banner_id: str | None,
+    progress: Progress,
+    total_steps: int,
+) -> tuple[dict[str, list[dict[str, Any]]], str]:
+    tables: dict[str, list[dict[str, Any]]] = {}
+    first_live = None
+    for index, section in enumerate(plan["sections"], start=1):
+        progress(index, total_steps, f"Считаем раздел «{section['title']}»")
+        try:
+            live = build_live_table(
+                source, project, questions=section["questions"], banner_id=banner_id,
+                filter_id=project["configuration"].get("report_filter_id"),
+            )
+        except ReportError as exc:
+            raise JobFailure(f"Раздел «{section['title']}» не посчитался: {exc}") from exc
+        first_live = first_live or live
+        tables[section["id"]] = autoreport.table_numbers(live)
+
+    return tables, autoreport.method_text(project, first_live, plan)

@@ -150,6 +150,7 @@ def _row(recording: RecordingSheet, row: int, width: int) -> dict[str, Any]:
         "sheet_row": row + 1,
         "label": label,
         "kind": kind,
+        "unit": label_format.get("metric_unit"),
         "derived": kind == "value" and "bg_color" in label_format,
         "cells": cells,
     }
@@ -200,7 +201,7 @@ def _cell(value: Any, fmt: dict[str, Any], note: str | None) -> dict[str, Any]:
     return {
         "value": value,
         "decimals": len(decimals.group(1)) if decimals else 0,
-        "direction": {POSITIVE: "higher", NEGATIVE: "lower"}.get(color),
+        "direction": {POSITIVE: "higher", NEGATIVE: "lower"}.get(color or ""),
         "wave": "higher" if num_format.startswith(f'"{UP}')
         else "lower" if num_format.startswith(f'"{DOWN}')
         else None,

@@ -97,21 +97,34 @@ class JobQueue:
             raise
         return self.get(job_id)
 
-    def record_complete(self, job_id: str, result: dict[str, Any]) -> dict[str, Any]:
-        """Отметить только что поставленное задание выполненным без исполнения —
-        когда результат уже есть (готовая сборка той же версии)."""
+    def record_complete(
+        self,
+        kind: str,
+        payload: dict[str, Any],
+        result: dict[str, Any],
+        *,
+        project_id: str,
+        title: str,
+        created_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Записать готовый результат одним INSERT, минуя очередь исполнения."""
+        job_id = str(uuid4())
         now = utcnow()
         with self.engine.begin() as connection:
             connection.execute(
-                jobs.update()
-                .where(jobs.c.id == job_id)
-                .where(jobs.c.status == "queued")
-                .values(
+                jobs.insert().values(
+                    id=job_id,
+                    kind=kind,
+                    project_id=project_id,
+                    title=title,
                     status="complete",
                     stage="Готово",
+                    payload=json.dumps(payload, ensure_ascii=False),
                     result=json.dumps(result, ensure_ascii=False),
-                    active_key=None,
-                    completed=jobs.c.total,
+                    completed=1,
+                    total=1,
+                    created_at=now,
+                    created_by=created_by,
                     started_at=now,
                     finished_at=now,
                 )

@@ -2,9 +2,39 @@ import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from sav_analytics.jobs.queue import JobQueue
 from sav_analytics.report_cache import PreparedReport
 from sav_analytics.report_jobs import get_report_job, start_report_job
 from sav_analytics.repository import ProjectRepository
+
+
+def test_cached_report_job_cannot_be_claimed_by_worker(tmp_path: Path, monkeypatch) -> None:
+    repository = ProjectRepository(tmp_path / "projects", max_upload_bytes=1)
+    project_id = uuid4()
+    project = {"source": {"sha256": "source"}, "configuration": {"revision": 8}}
+    cached = PreparedReport(
+        Path("topline.xlsx"), Path("statistics.txt"), True, "cache-key", "artifact-id", 7,
+    )
+    monkeypatch.setattr("sav_analytics.report_jobs.get_cached_report", lambda *_: cached)
+    worker = JobQueue(repository.engine)
+    enqueue = JobQueue.enqueue
+
+    def enqueue_then_poll(queue, *args, **kwargs):
+        job = enqueue(queue, *args, **kwargs)
+        worker.claim("polling-worker", lease_seconds=60, job_id=job["id"])
+        return job
+
+    monkeypatch.setattr(JobQueue, "enqueue", enqueue_then_poll)
+    started = start_report_job(repository, project_id, project)
+
+    assert started["status"] == "complete"
+    assert started["attempts"] == 0
+    assert started["progress"] == 100
+    assert started["cached"] is True
+    assert started["artifact_id"] == cached.artifact_id
+    assert started["configuration_revision"] == 7
+    assert worker.claim("polling-worker", lease_seconds=60) is None
+    assert get_report_job(repository, UUID(started["job_id"]), project_id) == started
 
 
 def test_background_report_job_exposes_progress(tmp_path: Path, monkeypatch) -> None:

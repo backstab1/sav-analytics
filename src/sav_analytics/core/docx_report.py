@@ -77,7 +77,7 @@ def _cell(text: str, *, bold: bool = False, shade: str | None = None, width: int
 
 
 def _table(card: dict[str, Any]) -> str:
-    """Таблица «% по группам»: строка — вариант, колонка — группа с базой."""
+    """Таблица показателей по группам с единицами исходного расчёта."""
     table = card["table"]
     columns = table["columns"][:MAX_TABLE_COLUMNS]
     width_total = 9600
@@ -94,9 +94,11 @@ def _table(card: dict[str, Any]) -> str:
     rows = [f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{head}</w:tr>"]
     for row in table["rows"]:
         cells = [_cell(row["label"], width=first)]
+        unit = {"percent": "%", "points": " п."}.get(row.get("unit", "percent"), "")
         for cell in row["cells"][: len(columns)]:
             value = cell["value"]
-            text = "—" if value is None else f"{value:g}%{ARROWS.get(cell['direction'] or '', '')}"
+            number = str(value).removesuffix(".0")
+            text = "—" if value is None else f"{number}{unit}{ARROWS.get(cell['direction'] or '', '')}"
             color = {"higher": BRAND, "lower": "C93A3A"}.get(cell["direction"] or "")
             if cell.get("small"):
                 color = "9A9A9A"
@@ -121,8 +123,13 @@ def _table(card: dict[str, Any]) -> str:
 
 
 def _chart_values(card: dict[str, Any]) -> tuple[list[str], list[float]]:
-    labels, values = [], []
+    labels: list[str] = []
+    values: list[float] = []
+    if card["table"].get("consolidated"):
+        return labels, values
     for row in card["table"]["rows"]:
+        if row.get("unit", "percent") != "percent":
+            continue
         value = row["cells"][0]["value"] if row["cells"] else None
         if value is None:
             continue
@@ -181,7 +188,7 @@ def _chart_workbook(card: dict[str, Any]) -> bytes:
     sheet = workbook.add_worksheet("Sheet1")
     sheet.write(0, 1, "Итого, %")
     for index, (label, value) in enumerate(zip(labels, values, strict=True), start=1):
-        sheet.write(index, 0, label)
+        sheet.write_string(index, 0, label)
         sheet.write_number(index, 1, value)
     workbook.close()
     return buffer.getvalue()

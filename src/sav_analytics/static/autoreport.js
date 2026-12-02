@@ -309,7 +309,7 @@ function reportHtml(state) {
     <div class="ar-actions ar-report-bar">
       <div>
         <h2>Отчёт</h2>
-        <small class="muted">Собран ${new Date(report.built_at).toLocaleString("ru-RU")}${state.stale ? " · проект менялся после сборки — пересоберите, чтобы обновить числа" : ""}</small>
+        <small class="muted">Собран ${new Date(report.built_at).toLocaleString("ru-RU")}${state.stale ? " · бриф, план или проект менялись после сборки. Пересоберите отчёт, чтобы обновить результаты." : ""}</small>
       </div>
       <span class="toolbar-grow"></span>
       <button type="button" class="secondary" data-ar-run="build">Пересобрать</button>
@@ -338,7 +338,9 @@ function reportHtml(state) {
    таблица по группам разреза — те же числа, что в DOCX и книге. */
 function cardHtml(card) {
   const table = card.table;
-  const total = table.rows.map(row => ({ label: row.label, value: row.cells[0]?.value }))
+  const total = (table.consolidated ? [] : table.rows)
+    .filter(row => (row.unit ?? "percent") === "percent")
+    .map(row => ({ label: row.label, value: row.cells[0]?.value }))
     .filter(item => item.value !== null && item.value !== undefined);
   const max = Math.max(100, ...total.map(item => item.value));
   const horizontal = card.chart !== "column";
@@ -347,15 +349,18 @@ function cardHtml(card) {
       <span class="ar-bar-track"><span class="ar-bar-fill" style="${horizontal ? "width" : "height"}:${(item.value / max) * 100}%"></span></span>
       <b>${item.value}%</b></div>`).join("")}</div>` : "";
   const columns = table.columns;
-  const rows = table.rows.map(row => `<tr><th>${escapeHtml(row.label)}</th>${row.cells.map(cell => `<td class="${cell.direction ? `is-${cell.direction}` : ""}${cell.small ? " is-small" : ""}">${cell.value === null ? "—" : `${cell.value}%${cell.direction === "higher" ? " ▲" : cell.direction === "lower" ? " ▼" : ""}`}</td>`).join("")}</tr>`).join("");
+  const rows = table.rows.map(row => {
+    const unit = { percent: "%", points: " п." }[row.unit ?? "percent"] ?? "";
+    return `<tr><th>${escapeHtml(row.label)}</th>${row.cells.map(cell => `<td class="${cell.direction ? `is-${cell.direction}` : ""}${cell.small ? " is-small" : ""}">${cell.value === null ? "—" : `${cell.value}${unit}${cell.direction === "higher" ? " ▲" : cell.direction === "lower" ? " ▼" : ""}`}</td>`).join("")}</tr>`;
+  }).join("");
   return `<article class="ar-question-card${card.hidden ? " is-hidden" : ""}" data-card="${escapeAttribute(card.code)}">
     <header>
       <b><code>${escapeHtml(card.code)}</code> ${escapeHtml(card.label)}</b>
       <span class="toolbar-grow"></span>
-      <div class="segmented compact">
+      ${chart ? `<div class="segmented compact">
         <button type="button" class="${horizontal ? "active" : ""}" data-chart="bar" title="Горизонтальные столбцы">▤</button>
         <button type="button" class="${horizontal ? "" : "active"}" data-chart="column" title="Вертикальные столбцы">▥</button>
-      </div>
+      </div>` : ""}
       <button type="button" class="text-button" data-card-toggle>${card.hidden ? "Вернуть в отчёт" : "Убрать из отчёта"}</button>
     </header>
     ${card.hidden ? '<p class="muted">Не войдёт в DOCX.</p>' : `${chart}

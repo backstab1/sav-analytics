@@ -66,12 +66,17 @@ class ReportFormats:
         self._workbook = workbook
         self._cache: dict[tuple[tuple[str, Any], ...], Any] = {}
 
-    def get(self, **properties: Any) -> Any:
-        key = tuple(sorted(properties.items()))
+    def get(self, *, metric_unit: str | None = None, **properties: Any) -> Any:
+        key = (("metric_unit", metric_unit), *sorted(properties.items()))
         if key not in self._cache:
-            self._cache[key] = self._workbook.add_format(
+            fmt = self._workbook.add_format(
                 {"font_name": FONT, "font_size": 10, **properties}
             )
+            # Запись листа хранит смысл строки вместе с оформлением. Свойства
+            # ячейки Excel и отображение чисел в книге остаются прежними.
+            if metric_unit is not None and isinstance(fmt, dict):
+                fmt["metric_unit"] = metric_unit
+            self._cache[key] = fmt
         return self._cache[key]
 
     # ------------------------------------------------------------------ шапка
@@ -141,8 +146,9 @@ class ReportFormats:
         """Продолжение линейки над вопросом по колонкам баннера."""
         return self.get(top=2, top_color=ACCENT)
 
-    def row_label(self) -> Any:
+    def row_label(self, *, metric_unit: str | None = None) -> Any:
         return self.get(
+            metric_unit=metric_unit,
             font_color=INK,
             align="left",
             valign="top",
@@ -151,8 +157,9 @@ class ReportFormats:
             bottom_color=HAIR,
         )
 
-    def subquestion(self) -> Any:
+    def subquestion(self, *, metric_unit: str | None = None) -> Any:
         return self.get(
+            metric_unit=metric_unit,
             bold=True,
             font_color=ACCENT,
             bg_color=SOFT,
@@ -163,8 +170,8 @@ class ReportFormats:
             bottom_color=HAIR,
         )
 
-    def derived_label(self) -> Any:
-        return self.subquestion()
+    def derived_label(self, *, metric_unit: str | None = None) -> Any:
+        return self.subquestion(metric_unit=metric_unit)
 
     def value(
         self,
@@ -209,7 +216,7 @@ class ReportFormats:
             properties["font_color"] = {
                 "higher": POSITIVE,
                 "lower": NEGATIVE,
-            }.get(direction, INK)
+            }.get(direction or "", INK)
             properties["bold"] = direction in {"higher", "lower"}
         return self.get(**properties)
 

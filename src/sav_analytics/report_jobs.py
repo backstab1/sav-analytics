@@ -43,12 +43,11 @@ def start_report_job(
     meta = {"cache_key": key, "configuration_revision": revision}
     cached = get_cached_report(repository, project_id, snapshot)
     if cached is not None:
-        job = queue.enqueue(
-            KIND, {**meta, "cached": True},
-            project_id=str(project_id), title="Сборка отчёта", created_by=current_actor_id(),
-        )
         job = queue.record_complete(
-            job["id"], {"artifact_id": cached.artifact_id, "cached": True}
+            KIND,
+            {**meta, "configuration_revision": cached.configuration_revision, "cached": True},
+            {"artifact_id": cached.artifact_id, "cached": True},
+            project_id=str(project_id), title="Сборка отчёта", created_by=current_actor_id(),
         )
         return job_payload(repository, job)
     settings = dispatch._settings()
@@ -80,14 +79,24 @@ def _build(context: JobContext) -> dict[str, Any]:
     project_id = UUID(context.project_id or "")
     context.progress(0, 1, "Подготовка")
     try:
-        prepared = prepare_report(
-            context.repository,
-            project_id,
-            context.payload["project"],
-            progress_callback=context.progress,
-        )
+        # Повтор старого задания, успевшего попасть в очередь при попадании в кэш.
+        if context.payload.get("cached"):
+            prepared = get_report_artifact(
+                context.repository, project_id, context.payload["cache_key"]
+            )
+        else:
+            prepared = prepare_report(
+                context.repository,
+                project_id,
+                context.payload["project"],
+                progress_callback=context.progress,
+            )
     except ProjectNotFoundError as exc:
         raise JobFailure("Проект удалён.", "REPORT_BUILD_FAILED") from exc
+    except ReportArtifactNotFoundError as exc:
+        raise JobFailure(
+            "Файлы сборки недоступны. Соберите отчёт заново.", "REPORT_ARTIFACT_MISSING"
+        ) from exc
     return {"artifact_id": prepared.artifact_id, "cached": prepared.cached}
 
 
@@ -96,6 +105,7 @@ def job_payload(repository: ProjectRepository, job: dict[str, Any]) -> dict[str,
     result = job["result"] or {}
     artifact_id = result.get("artifact_id")
     downloads = None
+    prepared = None
     if artifact_id is not None:
         base = f"/api/projects/{job['project_id']}/reports/artifacts/{artifact_id}"
         try:
@@ -104,10 +114,13 @@ def job_payload(repository: ProjectRepository, job: dict[str, Any]) -> dict[str,
             prepared = None
         downloads = report_downloads(base, prepared)
     payload = job["payload"]
+    revision = (
+        prepared.configuration_revision if prepared else payload.get("configuration_revision", 1)
+    )
     return {
         "job_id": job["id"],
         "project_id": job["project_id"],
-        "configuration_revision": payload.get("configuration_revision", 1),
+        "configuration_revision": revision,
         "cache_key": payload.get("cache_key"),
         "artifact_id": artifact_id,
         "downloads": downloads,

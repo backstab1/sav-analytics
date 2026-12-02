@@ -102,6 +102,8 @@ def build_live_table(
             "compare_to_total": settings["compare_to_total"] and not counts,
             "compare_target": settings["compare_target"],
             "compare_pairwise": settings["compare_pairwise"] and not counts,
+            "wave_comparison": "none" if counts else settings.get("wave_comparison", "none"),
+            "overall_tests": bool(settings.get("overall_tests")) and not counts,
             "secondary_confidence_level": settings.get("secondary_confidence_level"),
             "weight": data.statistical_settings["weight_label"],
         },

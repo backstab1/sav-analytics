@@ -214,12 +214,13 @@ class ProjectWrite:
         self.connection = connection
         self.project_id = project_id
 
-    def current(self) -> dict[str, Any] | None:
-        row = self.connection.execute(
+    def current(self, *, lock: bool = False) -> dict[str, Any] | None:
+        query = (
             sa.select(projects.c.document)
             .where(projects.c.id == self.project_id)
             .where(projects.c.trashed_at.is_(None))
-        ).first()
+        )
+        row = self.connection.execute(query.with_for_update() if lock else query).first()
         return None if row is None else decode(row.document)
 
     def replace(self, document: dict[str, Any], expected_revision: int) -> None:
