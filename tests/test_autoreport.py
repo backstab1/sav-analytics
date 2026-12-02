@@ -7,6 +7,7 @@
 """
 
 import io
+import threading
 import time
 import zipfile
 from collections.abc import Iterator
@@ -18,9 +19,11 @@ from fastapi.testclient import TestClient
 
 from sav_analytics.api import app, get_repository
 from sav_analytics.api_dependencies import get_long_chat_model
-from sav_analytics.assistant.models import ModelReply, ToolCall, ToolSpec
+from sav_analytics.assistant.models import ModelError, ModelReply, ToolCall, ToolSpec
+from sav_analytics.autoreport_jobs import build_live_table
 from sav_analytics.core import autoreport
 from sav_analytics.repository import ProjectRepository
+from tests.test_live_table import _numeric_cells
 from tests.test_sav_reader import write_fixture
 
 PLAN = {
@@ -166,7 +169,7 @@ def test_build_uses_core_numbers_and_flags_invented_ones(project) -> None:
     assert ten["cells"][0]["value"] == 25
     assert section["warnings"] == ["99%"]
     assert report["summary"]["warnings"] == ["77%"]
-    assert "Значимость различий" in report["method"]
+    assert "Сравнения значимости не настроены" in report["method"]
 
     # План применён к проекту обычными настройками: баннер «Автоотчёт».
     project_state = project["client"].get(project["project_base"]).json()
@@ -178,6 +181,50 @@ def test_build_uses_core_numbers_and_flags_invented_ones(project) -> None:
     texts_request = project["model"].requests[-1]
     assert texts_request[0] == "submit_texts"
     assert "Понять оценку сервиса" in texts_request[1]
+
+
+def test_autoreport_respects_book_filter_and_documents_it(project) -> None:
+    client, base = project["client"], project["project_base"]
+    created = client.post(
+        f"{base}/filters",
+        json={
+            "name": "Только мужчины",
+            "rule": {"operator": "and", "items": [
+                {"source": {"kind": "question", "ref": "Q1"}, "operator": "eq", "values": [1]},
+            ]},
+        },
+    )
+    assert created.status_code == 201, created.text
+    filter_id = created.json()["configuration"]["filters"][0]["id"]
+    assigned = client.put(f"{base}/report-filter", json={"filter_id": filter_id})
+    assert assigned.status_code == 200, assigned.text
+
+    _plan(project)
+    report = _build(project)["report"]
+    table = report["sections"][0]["cards"][0]["table"]
+    # Q2 scores 10 and 7 remain after filtering out the two other respondents.
+    assert table["columns"][0]["base"] == 2
+    ten = next(row for row in table["rows"] if row["label"].startswith("10"))
+    assert ten["cells"][0]["value"] == 50
+    assert "Только мужчины" in report["method"]
+    docx = client.get(f"{project['base']}/report.docx")
+    with zipfile.ZipFile(io.BytesIO(docx.content)) as archive:
+        assert "Только мужчины" in archive.read("word/document.xml").decode("utf-8")
+
+    prepare = client.post(f"{base}/reports/prepare")
+    assert prepare.status_code == 200, prepare.text
+    job = prepare.json()
+    deadline = time.monotonic() + 10
+    while job["status"] in {"queued", "running"} and time.monotonic() < deadline:
+        time.sleep(0.02)
+        job = client.get(f"{base}/reports/jobs/{job['job_id']}").json()
+    assert job["status"] == "complete", job
+    statistics = client.get(f"{base}/reports/statistics.txt")
+    assert statistics.status_code == 200, statistics.text
+    assert "Только мужчины" in statistics.text
+    workbook = client.get(job["downloads"]["topline"])
+    assert workbook.status_code == 200
+    assert _numeric_cells(workbook.content)["B5"] == table["columns"][0]["base"]
 
 
 def test_rebuild_keeps_human_edits_unless_overwritten(project) -> None:
@@ -207,6 +254,76 @@ def test_rebuild_keeps_human_edits_unless_overwritten(project) -> None:
     assert overwritten["summary"]["text"] == "Мой вывод"
 
 
+def test_retry_reuses_calculation_after_provider_failure(project, monkeypatch) -> None:
+    _plan(project)
+    calculations = []
+
+    def calculate(*args, **kwargs):
+        calculations.append(kwargs["questions"])
+        return build_live_table(*args, **kwargs)
+
+    monkeypatch.setattr("sav_analytics.autoreport_jobs.build_live_table", calculate)
+    complete = project["model"].complete
+
+    def fail_once(*args):
+        project["model"].complete = complete
+        raise ModelError("Провайдер временно недоступен")
+
+    project["model"].complete = fail_once
+    client, base = project["client"], project["base"]
+    started = client.post(f"{base}/build", json={}).json()
+    failed = _wait(project, started["job_id"])
+    assert failed["error_code"] == "AI_PROVIDER_ERROR", failed
+    assert calculations == [["Q2", "Q3"]]
+    assert client.get(base).json()["report"] is None
+    assert "calculation" not in client.get(base).json()
+
+    report = _build(project)["report"]
+    assert calculations == [["Q2", "Q3"]]
+    assert report["sections"][0]["cards"][0]["table"]["columns"][0]["base"] == 4
+
+    client.put(f"{project['project_base']}/report-settings", json={"percent_decimals": 1})
+    _build(project)
+    assert calculations == [["Q2", "Q3"], ["Q2", "Q3"]]
+
+
+def test_waiting_build_preserves_edits_and_docx_uses_original_brief(project) -> None:
+    _plan(project)
+    first_report = _build(project)["report"]
+    client, base = project["client"], project["base"]
+    section_id = first_report["sections"][0]["id"]
+    entered, release = threading.Event(), threading.Event()
+    complete = project["model"].complete
+
+    def pause_texts(*args):
+        entered.set()
+        assert release.wait(10)
+        return complete(*args)
+
+    project["model"].complete = pause_texts
+    started = client.post(f"{base}/build", json={"overwrite": [section_id]}).json()
+    try:
+        assert entered.wait(10)
+        edited = client.put(
+            f"{base}/report", json={"sections": [{"id": section_id, "text": "Правка аналитика"}]},
+        )
+        assert edited.status_code == 200, edited.text
+    finally:
+        release.set()
+    failed = _wait(project, started["job_id"])
+    assert failed["error_code"] == "AUTOREPORT_CONFLICT", failed
+
+    renamed_brief = client.put(f"{base}/brief", json={"tasks": "Новый бриф для следующего отчёта"})
+    state = renamed_brief.json()
+    assert state["stale"] is True
+    assert state["report"]["sections"][0]["text"] == "Правка аналитика"
+    docx = client.get(f"{base}/report.docx")
+    with zipfile.ZipFile(io.BytesIO(docx.content)) as archive:
+        document = archive.read("word/document.xml").decode("utf-8")
+    assert "Понять оценку сервиса" in document
+    assert "Новый бриф для следующего отчёта" not in document
+
+
 def test_docx_is_a_valid_document_with_editable_charts(project) -> None:
     _plan(project)
     _build(project)
@@ -224,9 +341,14 @@ def test_docx_is_a_valid_document_with_editable_charts(project) -> None:
             ElementTree.fromstring(archive.read(name))
     document = archive.read("word/document.xml").decode("utf-8")
     assert "Ключевые выводы" in document and "Оценка сервиса" in document
-    assert "Значимость различий" in document
+    assert "Сравнения значимости не настроены" in document
+    mean = next(row for row in ElementTree.fromstring(document).iter()
+                if row.tag.endswith("}tr") and "Среднее" in "".join(row.itertext()))
+    assert "8.7" in list(mean.itertext())
+    assert "8.7%" not in list(mean.itertext())
     chart = archive.read("word/charts/chart1.xml").decode("utf-8")
     assert "<c:v>25</c:v>" in chart
+    assert "Среднее" not in chart
     embedded = zipfile.ZipFile(io.BytesIO(archive.read(
         "word/embeddings/Microsoft_Excel_Worksheet1.xlsx")))
     assert "xl/worksheets/sheet1.xml" in embedded.namelist()
@@ -252,6 +374,18 @@ def test_unverified_numbers_allow_values_and_differences() -> None:
     tables = [{"rows": [{"cells": [{"value": 40.0}, {"value": 52.4}]}]}]
     assert autoreport.unverified_numbers("40% против 52%, разница 12 п.п.", tables) == []
     assert autoreport.unverified_numbers("а 70% — нет", tables) == ["70%"]
+
+
+def test_percent_verification_distinguishes_units_and_differences() -> None:
+    tables = [{"rows": [
+        {"unit": "percent", "cells": [{"value": 40.0}, {"value": 52.5}]},
+        {"unit": "number", "cells": [{"value": 8.7}, {"value": 21.3}]},
+        {"unit": "points", "cells": [{"value": 60.0}]},
+    ]}]
+    assert autoreport.unverified_numbers("40%, 53%, 12,5 п. п. и +13 п.п.", tables) == []
+    assert autoreport.unverified_numbers("8,7%, 60%, 52,4%, 40 п.п. и 41%", tables) == [
+        "8,7%", "60%", "52,4%", "40 п.п.", "41%",
+    ]
 
 
 def test_plan_reads_the_stored_questionnaire(project) -> None:

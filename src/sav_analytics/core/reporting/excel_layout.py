@@ -784,7 +784,7 @@ def _write_overall_row(
     sheet = context.sheet
     formats = context.formats
     sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label())
+    sheet.write(row, 0, label, formats.derived_label(metric_unit="p_value"))
     for index in range(1, len(context.columns) + 1):
         blank = formats.overall_blank(separated=context.separated(index))
         sheet.write_blank(row, index, None, blank)
@@ -844,7 +844,8 @@ def _write_metric_row(
         # Лист «Счётчики»: та же строка числом ответивших, без тестов и долей.
         return _write_count_row(context, row, label, outcome, eligible_mask, suffix=False)
     sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label() if derived else formats.row_label())
+    label_format = formats.derived_label if derived else formats.row_label
+    sheet.write(row, 0, label, label_format(metric_unit=format_family))
     if format_family == "percent" and not derived:
         context.bars.append(row)
     total_mask = columns[0]["mask"]
@@ -861,8 +862,8 @@ def _write_metric_row(
     cells: list[_RowCell] = []
     for index, column in enumerate(columns, start=1):
         position = index - 1
-        mask = column["mask"] & eligible_mask if vectorized is None else None
         if vectorized is None:
+            mask = column["mask"] & eligible_mask
             value = _weighted_ratio(outcome, mask, weights)
             base = int(mask.sum())
             result = proportion_test(
@@ -950,7 +951,8 @@ def _write_share_row(
     denominator = float(weights[base_mask & total_mask].sum())
     context.sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
     context.sheet.write(
-        row, 0, f"{label}, {SHARE_LABELS[kind]}", context.formats.derived_label()
+        row, 0, f"{label}, {SHARE_LABELS[kind]}",
+        context.formats.derived_label(metric_unit="percent"),
     )
     for index, column in enumerate(context.columns, start=1):
         separated = context.separated(index)
@@ -989,9 +991,10 @@ def _write_count_row(
     selected = outcome.fillna(False).astype(bool) & eligible_mask
     formats = context.formats
     context.sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
+    label_format = formats.derived_label if suffix else formats.row_label
     context.sheet.write(
         row, 0, f"{label}, N" if suffix else label,
-        formats.derived_label() if suffix else formats.row_label(),
+        label_format(metric_unit="count"),
     )
     for index, column in enumerate(context.columns, start=1):
         separated = context.separated(index)
@@ -1020,7 +1023,7 @@ def _write_numeric_metric(
     audit_context = context.audit_context
     base_mask = context.base_mask
     sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label())
+    sheet.write(row, 0, label, formats.derived_label(metric_unit="number"))
     pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None] = {}
     weights = statistical_settings["weights"]
     mean_context = (
@@ -1144,7 +1147,7 @@ def _write_balance_metric_row(
     audit_entries = context.audit_entries
     audit_context = context.audit_context
     sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label())
+    sheet.write(row, 0, label, formats.derived_label(metric_unit="points"))
     total_mask = columns[0]["mask"] & eligible_mask
     pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None] = {}
     cells: list[_RowCell] = []

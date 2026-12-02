@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from ..core import autoreport
 from ..core.configuration_integrity import (
     ensure_not_referenced,
 )
@@ -99,6 +102,18 @@ class ReportSetup(ProjectStore):
         self._write_project(project_id, project)
         return project
 
+    @contextmanager
+    def edit_autoreport(self, project_id: UUID) -> Iterator[tuple[dict, dict]]:
+        """Согласовать чтение и запись брифа, плана и отчёта между процессами."""
+        directory = self.root / str(project_id)
+        with self.metadata.writing(str(project_id)) as write:
+            project = write.current(lock=True)
+            if project is None:
+                raise ProjectNotFoundError(str(project_id))
+            state = autoreport.load(directory)
+            yield project, state
+            autoreport.save(directory, state)
+
     def apply_autoreport_setup(
         self, project_id: UUID, banner_codes: list[str], weight: str | None
     ) -> tuple[dict, str | None]:
@@ -113,12 +128,14 @@ class ReportSetup(ProjectStore):
         configuration = project["configuration"]
         banners = configuration["banners"]
         existing = next((item for item in banners if item.get("autoreport")), None)
+        applied_id = configuration["report_banner_id"]
+        applied_blocks = existing["blocks"] if existing is not None else None
+        blocks = [
+            {"label": None, "sources": [{"kind": "question", "ref": code}]}
+            for code in banner_codes
+        ]
         banner_id = None
-        if banner_codes:
-            blocks = [
-                {"label": None, "sources": [{"kind": "question", "ref": code}]}
-                for code in banner_codes
-            ]
+        if blocks:
             if existing is None:
                 existing = {"id": str(uuid4()), "name": "Автоотчёт", "autoreport": True}
                 banners.append(existing)
@@ -129,6 +146,12 @@ class ReportSetup(ProjectStore):
         settings["weight_variable"] = weight
         if weight:
             settings["calculated_weight_id"] = None
+        if (
+            banner_id == applied_id
+            and (not blocks or blocks == applied_blocks)
+            and settings == configuration["report_settings"]
+        ):
+            return project, banner_id
         configuration["report_settings"] = settings
         configuration["updated_at"] = datetime.now(UTC).isoformat()
         self._write_project(project_id, project, coalesce="autoreport")

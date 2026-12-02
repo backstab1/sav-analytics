@@ -2819,6 +2819,9 @@ def test_ai_report_goes_from_brief_to_docx(page: Page, live_server: str, tmp_pat
         expect(breakdown.locator("table")).to_be_hidden()
         breakdown.locator("summary").click()
         expect(breakdown.locator("table")).to_be_visible()
+        mean = breakdown.locator("tr").filter(has_text="Среднее").first
+        expect(mean.locator("td").first).to_have_text("8.7")
+        expect(page.locator(".ar-chart .ar-bar-label").get_by_text("Среднее")).to_have_count(0)
         # Разрез из плана — обычный баннер «Ручного отчёта».
         _open_view(page, "reports")
         expect(page.locator("#entity-list")).to_contain_text("Автоотчёт", timeout=UI_TIMEOUT)

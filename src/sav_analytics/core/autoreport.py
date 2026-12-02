@@ -18,14 +18,18 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from ..atomic_file import replace_file
 from .reporting.live import LIVE_QUESTION_TYPES
+from .reporting.statistics import report_filter_line
 
 FILE = "autoreport.json"
+# Bump when a change to the reporting kernel or its projection invalidates checkpoints.
+CALCULATION_VERSION = 1
 # Те же типы, что принимает баннер ядра (core/banner.py).
 BANNER_TYPES = {"single_choice", "multiple_choice_dichotomy", "multiple_choice_categorical"}
 MAX_BANNER = 4
@@ -34,6 +38,7 @@ MAX_SECTIONS = 10
 MAX_SECTION_QUESTIONS = 8
 # Колонок разреза в таблице документа: шире таблица на странице не читается.
 MAX_DOC_COLUMNS = 9
+_DISPLAY_DECIMALS = Context(prec=340, rounding=ROUND_HALF_UP)
 
 
 def empty_state() -> dict[str, Any]:
@@ -61,6 +66,10 @@ def save(project_dir: Path, state: dict[str, Any]) -> None:
     temporary = project_dir / f".{FILE}.tmp"
     temporary.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     replace_file(temporary, project_dir / FILE)
+
+
+def report_inputs(state: dict[str, Any]) -> dict[str, Any]:
+    return {key: state[key] for key in ("brief", "plan", "clarifications", "answers")}
 
 
 # ---------------------------------------------------------------- план
@@ -227,32 +236,38 @@ def checked_plan(project: dict[str, Any], plan: dict[str, Any]) -> tuple[dict[st
 def table_numbers(live: dict[str, Any]) -> list[dict[str, Any]]:
     """Живая таблица → компактные числа для модели и документа.
 
-    Колонки — Total и группы разреза с базой; строки значений — доля и
-    значимость отличия группы (выше/ниже).
+    Единицы строки и формат округления приходят из записи листа Excel.
     """
-    columns = [
-        {"label": column["label"], "base": column["base"], "small": column["small"]}
-        for column in live["columns"]
-    ]
     result = []
     for question in live["questions"]:
+        columns = [
+            {key: column[key] for key in ("label", "base", "small", "weighted_base")}
+            for column in question.get("columns", live["columns"])
+        ]
+        for block in question.get("blocks", []):
+            for column in columns[block["first"] : block["last"] + 1]:
+                column["label"] = f"{block['label']} — {column['label']}"
         rows = []
         for row in question["rows"]:
-            if row["kind"] != "value":
+            unit = row.get("unit")
+            if row["kind"] != "value" and unit != "count":
                 continue
             cells = [
                 {
-                    "value": None if cell.get("value") is None
-                    else round(float(cell["value"]), cell.get("decimals", 0)),
+                    "value": None if cell.get("value") is None else float(
+                        Decimal(str(cell["value"])).quantize(
+                            Decimal(1).scaleb(-cell.get("decimals", 0)), context=_DISPLAY_DECIMALS,
+                        )
+                    ),
                     "direction": cell.get("direction"),
                     "small": cell.get("small", False),
                 }
                 for cell in row["cells"]
             ]
-            rows.append({"label": str(row["label"]), "cells": cells})
+            rows.append({"label": str(row["label"]), "unit": unit or "number", "cells": cells})
         result.append(
             {"code": question["code"], "label": question["label"], "columns": columns,
-             "rows": rows}
+             "rows": rows, "consolidated": bool(question.get("consolidated"))}
         )
     return result
 
@@ -273,6 +288,7 @@ def numbers_for_model(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "rows": [
                     {
                         "label": row["label"],
+                        "unit": row.get("unit", "percent"),
                         "values": [cell["value"] for cell in row["cells"]],
                         "significant": [
                             {"higher": "выше", "lower": "ниже"}.get(cell["direction"] or "", "")
@@ -286,7 +302,9 @@ def numbers_for_model(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return compact
 
 
-_NUMBER = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s*(%|п\.\s?п\.|процент)", re.IGNORECASE)
+_NUMBER = re.compile(
+    r"(?<![\w.,+\-−])([+\-−]?\d+(?:[.,]\d+)?)\s*(%|п\.\s?п\.|процент)", re.IGNORECASE
+)
 
 
 def unverified_numbers(text: str, tables: list[dict[str, Any]]) -> list[str]:
@@ -295,20 +313,29 @@ def unverified_numbers(text: str, tables: list[dict[str, Any]]) -> list[str]:
     Разность — «на 12 п.п. выше» — допустима внутри одной строки таблицы.
     Сверка с округлением до целого: модель вправе писать «около 45%».
     """
-    allowed: set[int] = set()
+    percentages: set[Decimal] = set()
+    differences: set[Decimal] = set()
     for table in tables:
         for row in table["rows"]:
-            values = [cell["value"] for cell in row["cells"] if cell["value"] is not None]
-            for value in values:
-                allowed.update({int(value), round(value), int(value) + 1})
-            for left in values:
-                for right in values:
-                    difference = abs(left - right)
-                    allowed.update({int(difference), round(difference), int(difference) + 1})
+            if row.get("unit", "percent") != "percent":
+                continue
+            values = [
+                Decimal(str(cell["value"])) for cell in row["cells"] if cell["value"] is not None
+            ]
+            percentages.update(values)
+            for index, left in enumerate(values):
+                differences.update(abs(left - right) for right in values[index + 1 :])
+    for known_values in (percentages, differences):
+        rounded = {value.quantize(Decimal(1), rounding=ROUND_HALF_UP) for value in known_values}
+        known_values.update(rounded)
     found = []
     for match in _NUMBER.finditer(text):
-        number = float(match.group(1).replace(",", "."))
-        if round(number) not in allowed and int(number) not in allowed:
+        number = Decimal(match.group(1).replace(",", ".").replace("−", "-"))
+        if match.group(2).lower().startswith("п."):
+            known = abs(number) in differences
+        else:
+            known = number in percentages
+        if not known:
             found.append(match.group(0))
     return found
 
@@ -326,13 +353,32 @@ def method_text(
         parts.append(f"Данные взвешены ({settings['weight']}).")
     else:
         parts.append("Данные не взвешены.")
-    level = round(settings["confidence_level"] * 100)
-    target = "с остальной выборкой" if settings["compare_target"] == "rest" else "с итогом"
-    parts.append(
-        f"Значимость различий группы {target} проверена при уровне доверия {level}%"
-        + (" с поправкой Бонферрони" if settings.get("bonferroni") else "")
-        + "; ▲ и ▼ — значимо выше и ниже."
-    )
+    configuration = project["configuration"]
+    if configuration.get("report_filter_id"):
+        parts.append(f"Общий фильтр — {report_filter_line(project, configuration)}.")
+    comparisons = []
+    if settings["compare_to_total"]:
+        comparisons.append(
+            "группы с остальной выборкой" if settings["compare_target"] == "rest"
+            else "группы с итогом"
+        )
+    if settings["compare_pairwise"]:
+        comparisons.append("группы между собой")
+    if settings.get("wave_comparison") == "previous":
+        comparisons.append("волны с предыдущей")
+    elif settings.get("wave_comparison") == "control":
+        comparisons.append("волны с контрольной")
+    if settings.get("overall_tests"):
+        comparisons.append("общие тесты по блокам разреза")
+    if comparisons and len(live["columns"]) > 1:
+        level = settings["confidence_level"] * 100
+        parts.append(
+            f"Проверка значимости при уровне доверия {level:g}%"
+            + (" с поправкой Бонферрони" if settings.get("bonferroni") else "")
+            + f" — {', '.join(comparisons)}."
+        )
+    else:
+        parts.append("Сравнения значимости не настроены.")
     parts.append(
         f"Группы с базой меньше {settings['minimum_base']} отмечены как малые: "
         "выводы по ним предварительные."

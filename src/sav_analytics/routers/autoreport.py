@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -73,24 +75,40 @@ def _directory(repository: ProjectRepository, project_id: UUID):
     return project, repository.root / str(project_id)
 
 
+@contextmanager
+def _edit(repository: ProjectRepository, project_id: UUID) -> Iterator[tuple[dict, dict]]:
+    _directory(repository, project_id)
+    try:
+        with repository.edit_autoreport(project_id) as pair:
+            yield pair
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+
+
 def _view(
     state: dict[str, Any], project: dict[str, Any], directory: Path | None = None
 ) -> dict[str, Any]:
     labels = {item["code"]: item["label"] for item in project["configuration"]["questions"]}
     stored = stored_questionnaire(directory) if directory is not None else None
+    report = state.get("report")
+    inputs = autoreport.report_inputs(state)
+    preview = {key: value for key, value in report.items() if key != "inputs"} if report else None
     return {
         "questionnaire": (
             {"filename": stored["filename"], "chars": stored["chars"]} if stored else None
         ),
         "wave_label": autoreport.wave_label(project),
-        **state,
+        **inputs,
+        "report": preview,
         "catalog": autoreport.plan_catalog(project),
         "weights": autoreport.weight_candidates(project),
         "wave_variable": autoreport.wave_variable(project),
         "labels": labels,
-        "edited_blocks": autoreport.edited_blocks(state.get("report")),
-        "stale": bool(state.get("report"))
-        and state["report"].get("revision") != project["configuration"]["revision"],
+        "edited_blocks": autoreport.edited_blocks(report),
+        "stale": report is not None and (
+            report.get("revision") != project["configuration"]["revision"]
+            or report.get("inputs", inputs) != inputs
+        ),
     }
 
 
@@ -108,11 +126,9 @@ def put_brief(
     brief: Brief,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
 ) -> dict:
-    project, directory = _directory(repository, project_id)
-    state = autoreport.load(directory)
-    state["brief"] = brief.model_dump()
-    autoreport.save(directory, state)
-    return _view(state, project, directory)
+    with _edit(repository, project_id) as (project, state):
+        state["brief"] = brief.model_dump()
+    return _view(state, project, repository.root / str(project_id))
 
 
 @router.post("/plan", response_model=None)
@@ -144,26 +160,26 @@ def put_plan(
     repository: Annotated[ProjectRepository, Depends(get_repository)],
 ) -> dict:
     """План после правки человеком и ответы на уточнения."""
-    project, directory = _directory(repository, project_id)
-    state = autoreport.load(directory)
-    plan, warnings = autoreport.checked_plan(
-        project,
-        {
-            "banner": update.banner,
-            "weight": update.weight or "",
-            "sections": [section.model_dump() for section in update.sections],
-            "notes": (state.get("plan") or {}).get("notes", ""),
-        },
-    )
-    if not plan["sections"]:
-        raise HTTPException(status_code=422, detail="В плане нет ни одного раздела с вопросами.")
-    known = {item["id"] for item in state["clarifications"]}
-    state["plan"] = plan
-    state["answers"] = {
-        key: value.strip()[:2000] for key, value in update.answers.items() if key in known
-    }
-    autoreport.save(directory, state)
-    return {**_view(state, project, directory), "warnings": warnings}
+    with _edit(repository, project_id) as (project, state):
+        plan, warnings = autoreport.checked_plan(
+            project,
+            {
+                "banner": update.banner,
+                "weight": update.weight or "",
+                "sections": [section.model_dump() for section in update.sections],
+                "notes": (state.get("plan") or {}).get("notes", ""),
+            },
+        )
+        if not plan["sections"]:
+            raise HTTPException(
+                status_code=422, detail="В плане нет ни одного раздела с вопросами."
+            )
+        known = {item["id"] for item in state["clarifications"]}
+        state["plan"] = plan
+        state["answers"] = {
+            key: value.strip()[:2000] for key, value in update.answers.items() if key in known
+        }
+    return {**_view(state, project, repository.root / str(project_id)), "warnings": warnings}
 
 
 @router.post("/build", response_model=None)
@@ -199,8 +215,12 @@ def patch_report(
 ) -> dict:
     """Правка собранного отчёта. Изменённый текст помечается правкой
     человека: пересборка спросит, перезаписывать ли его."""
-    project, directory = _directory(repository, project_id)
-    state = autoreport.load(directory)
+    with _edit(repository, project_id) as (project, state):
+        _apply_report_patch(state, patch)
+    return _view(state, project, repository.root / str(project_id))
+
+
+def _apply_report_patch(state: dict, patch: ReportPatch) -> None:
     report = state.get("report")
     if not report:
         raise HTTPException(status_code=404, detail="Отчёт ещё не собран.")
@@ -224,14 +244,14 @@ def patch_report(
         if set(patch.order) != set(sections) or len(patch.order) != len(sections):
             raise HTTPException(status_code=422, detail="Порядок должен содержать все разделы.")
         report["sections"] = [sections[identifier] for identifier in patch.order]
-        if state.get("plan"):
-            plan_sections = {item["id"]: item for item in state["plan"]["sections"]}
-            state["plan"]["sections"] = [
-                plan_sections[identifier] for identifier in patch.order
-                if identifier in plan_sections
-            ]
-    autoreport.save(directory, state)
-    return _view(state, project, directory)
+        plan = state.get("plan")
+        if plan and report.get("inputs", {}).get("plan", plan) == plan:
+            plan_sections = {item["id"]: item for item in plan["sections"]}
+            if set(plan_sections) == set(patch.order):
+                reordered = {**plan, "sections": [plan_sections[key] for key in patch.order]}
+                state["plan"] = reordered
+                if inputs := report.get("inputs"):
+                    inputs["plan"] = reordered
 
 
 @router.get("/report.docx")
@@ -240,9 +260,11 @@ def download_docx(
 ) -> Response:
     project, directory = _directory(repository, project_id)
     state = autoreport.load(directory)
-    if not state.get("report"):
+    report = state.get("report")
+    if not report:
         raise HTTPException(status_code=404, detail="Отчёт ещё не собран.")
-    content = build_docx(state["report"], state["brief"], project["name"])
+    brief = report.get("inputs", {}).get("brief", state["brief"])
+    content = build_docx(report, brief, project["name"])
     filename = f"{project['name']} — отчёт.docx"
     return Response(
         content,
