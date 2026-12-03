@@ -9,13 +9,14 @@ from typing import Any, TextIO
 import xlsxwriter
 
 from ..waves import trend_project
+from .audit import StatisticsAuditWriter
 from .correlations import correlation_matrix, write_correlations
 from .data import prepare_report_data
-from .excel_layout import write_charts, write_contents, write_parameters, write_topline
+from .excel_layout import write_topline
+from .excel_sheets import write_charts, write_contents, write_parameters
 from .models import StatisticalAuditEntry, ToplineArtifacts
 from .parameters import report_parameters
 from .presentation import build_pptx, presentation_from_data
-from .statistics import StatisticsAuditWriter
 from .styles import report_formats
 
 

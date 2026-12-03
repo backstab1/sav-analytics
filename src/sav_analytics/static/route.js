@@ -17,10 +17,10 @@ function cancelRouteRequest() {
 async function openLibraryProject(projectId) {
   cancelRouteRequest();
   const request = routeRequest;
-  const pending = TablesSection.flushPending();
-  if (pending) await pending;
-  if (request !== routeRequest) return;
   const project = await api(`/api/projects/${projectId}`);
+  if (request !== routeRequest) return;
+  const pending = TablesSection.flushPending();
+  if (pending && !await pending) return;
   if (request === routeRequest) showProject(project);
 }
 
@@ -70,7 +70,7 @@ async function applyRoute() {
     }
     window.Shell.showScreen("manual");
     if (!match) {
-      if (currentProject) document.querySelector("#new-project").click();
+      if (currentProject) await closeCurrentProject();
       return;
     }
     const view = SECTION_VIEWS.includes(match[2]) ? match[2] : "data";
@@ -87,10 +87,13 @@ async function applyRoute() {
         history.replaceState(null, "", currentRoute());
         return;
       }
-      const pending = TablesSection.flushPending();
-      if (pending) await pending;
-      if (!current()) return;
       const project = await api(`/api/projects/${match[1]}`);
+      if (!current()) return;
+      const pending = TablesSection.flushPending();
+      if (pending && !await pending) {
+        if (current()) history.replaceState(null, "", currentRoute());
+        return;
+      }
       if (!current()) return;
       if (tab) reportTab = tab;
       showProject(project, view);

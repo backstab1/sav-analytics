@@ -177,7 +177,7 @@ def test_inactive_book_builds_with_its_own_settings(project) -> None:
         "configuration": configuration_for_book(project_data["configuration"], first_id),
     }
 
-    from sav_analytics.core.reporting.statistics import audit_number
+    from sav_analytics.core.reporting.audit import audit_number
 
     strict = build_statistics_txt(source, project_data)
     loose = build_statistics_txt(source, first)
@@ -290,7 +290,7 @@ def test_all_books_build_at_once_without_changing_the_selected_one(project) -> N
             "Строгая_statistics.txt",
             "Строгая_topline.xlsx",
         ]
-        from sav_analytics.core.reporting.statistics import audit_number
+        from sav_analytics.core.reporting.audit import audit_number
 
         loose_text = archive.read("Отчёт_statistics.txt").decode("utf-8")
         strict_text = archive.read("Строгая_statistics.txt").decode("utf-8")

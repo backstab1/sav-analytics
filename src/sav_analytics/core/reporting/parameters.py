@@ -12,14 +12,14 @@ from datetime import datetime
 from typing import Any
 
 from ..weight_validation import weight_diagnostics
-from .data import ReportData
-from .statistics import (
+from .audit import (
     audit_number,
     comparison_scheme_line,
     output_line,
     report_filter_line,
     source_lines,
 )
+from .data import ReportData
 
 _WAVES = {
     "none": "не сравниваются",

@@ -2072,6 +2072,28 @@ def test_nested_block_accepts_q20_q36_multiple_groups(
     assert sum(len(q["source_variables"]) for q in questions) == 345
 
 
+def test_table_protocol_uses_consolidated_columns(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    result = page.evaluate("""() => {
+      const table = {
+        columns: [{ label: "Total" }],
+        questions: [{
+          columns: [{ label: "Total" }, { label: "Марка", letter: "A" }],
+          rows: [{
+            sheet_row: 42, label: "Знают марку",
+            cells: [{ protocol: null }, { protocol: "База меньше минимума" }],
+          }],
+        }],
+      };
+      return [TableGrid.protocol(table, 42, 1), TableGrid.protocol(table, 42, 2)];
+    }""")
+    assert result == [
+        {"rowLabel": "Знают марку", "column": {"label": "Марка", "letter": "A"},
+         "text": "База меньше минимума"},
+        None,
+    ]
+
+
 def test_incompatible_block_shows_reason_and_cannot_be_saved(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
@@ -2231,10 +2253,15 @@ def test_late_navigation_and_stale_revisions_leave_the_latest_project_open(
         const newer = { ...second, configuration: { ...second.configuration, revision: 10 } };
         ProjectState.accept(newer);
         ProjectState.accept(second);
-        return {
+        const latest = {
           id: currentProject.id, route: location.hash,
           revision: currentProject.configuration.revision,
         };
+        const refresh = SavApp.refreshProject();
+        await closeCurrentProject();
+        pending.get(second.id)(new Response(JSON.stringify(newer)));
+        await refresh;
+        return { ...latest, stayedClosed: currentProject === null };
       } finally {
         window.fetch = fetchOriginal;
       }
@@ -2243,6 +2270,7 @@ def test_late_navigation_and_stale_revisions_leave_the_latest_project_open(
         "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
         "route": "#/projects/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/data",
         "revision": 10,
+        "stayedClosed": True,
     }
 
 
@@ -2715,6 +2743,133 @@ def test_net_group_is_built_on_the_table_screen_without_saving(
     page.click("#table-body tr[data-code='BRAND'] .question-cell")
     expect(page.locator("#question-editor")).to_be_visible(timeout=UI_TIMEOUT)
     expect(page.locator("#net-list")).not_to_contain_text("Любая марка")
+
+
+def test_late_import_keeps_the_project_opened_after_submission(
+    page: Page, live_server: str, tmp_path: Path,
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    project_id = page.evaluate("currentProject.id")
+    response = page.request.post(f"{live_server}/api/projects", multipart={
+        "name": "Проект из фонового импорта",
+        "file": {"name": source.name, "mimeType": "application/octet-stream",
+                 "buffer": source.read_bytes()},
+    })
+    assert response.ok, response.text()
+    imported_id = response.json()["id"]
+    page.click("#new-project")
+    expect(page.locator("#start")).to_be_visible(timeout=UI_TIMEOUT)
+    page.set_input_files("#file", str(source))
+    result = page.evaluate("""async ([projectId, importedId]) => {
+      const originalFetch = window.fetch;
+      let finishImport;
+      const stillImporting = new Promise(resolve => { finishImport = resolve; });
+      window.fetch = (url, options) => url === "/api/imports"
+        ? stillImporting
+        : originalFetch(url, options);
+      try {
+        document.querySelector("#upload-form").requestSubmit();
+        await openLibraryProject(projectId);
+        finishImport(new Response(JSON.stringify({
+          status: "complete", project_id: importedId,
+        }), { headers: { "Content-Type": "application/json" } }));
+        return ProjectState.generation;
+      } finally {
+        window.fetch = originalFetch;
+      }
+    }""", [project_id, imported_id])
+    expect(page.locator("#submit")).to_be_enabled(timeout=UI_TIMEOUT)
+    expect(page.locator(".toast").last).to_have_text("Проект создан", timeout=UI_TIMEOUT)
+    assert page.evaluate("currentProject.id") == project_id
+    assert page.evaluate("ProjectState.generation") == result
+
+
+def test_table_flushes_keep_newest_layout_and_a_rejected_save_keeps_the_project_open(
+    page: Page, live_server: str, tmp_path: Path,
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "tables")
+    result = page.evaluate("""async () => {
+      const originalSave = SavApp.saveTables;
+      const calls = [];
+      let releaseFirst;
+      const firstInFlight = new Promise(resolve => { releaseFirst = resolve; });
+      SavApp.saveTables = async (url, options) => {
+        calls.push(JSON.parse(options.body).rows);
+        if (calls.length === 1) await firstInFlight;
+        return originalSave(url, options);
+      };
+      try {
+        TablesSection.selectQuestions(["BRAND"]);
+        const first = TablesSection.flushPending();
+        TablesSection.selectQuestions(["SCORE"]);
+        const second = TablesSection.flushPending();
+        const third = TablesSection.flushPending();
+        releaseFirst();
+        const results = await Promise.all([first, second, third]);
+        const saved = currentProject.configuration.table_reports[0].rows;
+        const projectId = currentProject.id;
+        await closeCurrentProject();
+        await openLibraryProject(projectId);
+        SavApp.saveTables = () => Promise.reject(new Error("Конфликт сохранения"));
+        TablesSection.selectQuestions(["BRAND"]);
+        await closeCurrentProject();
+        return {
+          calls, results, saved, stillOpen: currentProject?.id === projectId,
+          status: document.querySelector("#bld-report-state").textContent,
+        };
+      } finally {
+        SavApp.saveTables = originalSave;
+      }
+    }""")
+    assert result == {
+        "calls": [["BRAND"], ["SCORE"]],
+        "results": [True, True, True],
+        "saved": ["SCORE"],
+        "stillOpen": True,
+        "status": "Не сохранено",
+    }
+
+
+def test_switching_projects_saves_table_edits_made_while_loading(
+    page: Page, live_server: str, tmp_path: Path,
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    original_id = page.evaluate("currentProject.id")
+    response = page.request.post(f"{live_server}/api/projects", multipart={
+        "name": "Следующий проект",
+        "file": {"name": source.name, "mimeType": "application/octet-stream",
+                 "buffer": source.read_bytes()},
+    })
+    assert response.ok, response.text()
+    next_project = response.json()
+    _open_view(page, "tables")
+    page.evaluate("""async project => {
+      const originalFetch = window.fetch;
+      const url = `/api/projects/${project.id}`;
+      let finishLoading;
+      const loading = new Promise(resolve => { finishLoading = resolve; });
+      window.fetch = (input, options) => input === url
+        ? loading
+        : originalFetch(input, options);
+      try {
+        const switching = openLibraryProject(project.id);
+        TablesSection.selectQuestions(["SCORE"]);
+        finishLoading(new Response(JSON.stringify(project)));
+        await switching;
+      } finally {
+        window.fetch = originalFetch;
+      }
+    }""", next_project)
+    assert page.evaluate("currentProject.id") == next_project["id"]
+    saved = page.request.get(f"{live_server}/api/projects/{original_id}").json()
+    assert saved["configuration"]["table_reports"][0]["rows"] == ["SCORE"]
 
 
 def test_tables_are_saved_switched_and_survive_reload(
