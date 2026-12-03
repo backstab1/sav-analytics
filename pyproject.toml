@@ -19,7 +19,7 @@ dependencies = [
   "scipy>=1.16,<2",
   "uvicorn[standard]>=0.34,<1",
   "XlsxWriter>=3.2,<4",
-  "pypdf>=5,<7",
+  "pypdf>=6.21.4,<7",
   "SQLAlchemy>=2.0.36,<3",
   "alembic>=1.14,<2",
   "argon2-cffi>=23.1,<26",
@@ -42,6 +42,8 @@ dev = [
 ]
 
 [tool.uv]
+constraint-dependencies = ["certifi>=2026.10.18"]
+
 # Лок пересобирают на Windows, а CI и образ — Linux. Без этого списка резолвер
 # берёт версию, у которой на момент блокировки есть колесо только под текущую
 # платформу: так `greenlet` из зависимостей playwright увёл лок в состояние,

@@ -1,8 +1,9 @@
 # Один образ на API, worker и миграции: различаются только командой.
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie
 
+# libzstd1 уже есть в базовом образе. Явная установка подтягивает обновление Debian.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends antiword nodejs \
+    && apt-get install -y --no-install-recommends antiword libzstd1 nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
