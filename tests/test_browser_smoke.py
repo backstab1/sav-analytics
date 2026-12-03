@@ -27,7 +27,7 @@ import pandas as pd
 import pyreadstat
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from sav_analytics.api import app, get_repository
@@ -166,6 +166,16 @@ def test_survey_library_keeps_drafts_and_editor_in_one_viewport(
     assert page.locator("#section-survey").evaluate("el => el.scrollHeight === el.clientHeight")
     entry.click()
     expect(page.get_by_text("Уточните аудиторию")).to_be_visible()
+
+
+def _choose_variable(field: Locator, query: str) -> None:
+    field.locator(".variable-select-trigger").click()
+    field.locator("input[type=search]").fill(query)
+    field.locator(".variable-select-options button:visible").first.click()
+
+
+def _choose_banner_source(page: Page, level: int, code: str) -> None:
+    _choose_variable(page.locator("#banner-block-list .banner-source-field").nth(level), code)
 
 
 def _open_report_tab(page: Page, tab: str) -> None:
@@ -321,7 +331,7 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
     page.click('[data-block="banner"] [data-new="banner"]')
     expect(page.locator("#banner-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.fill("#banner-name", "Пол")
-    page.locator("#banner-block-list select").first.select_option("question:SEX")
+    _choose_banner_source(page, 0, "SEX")
     page.click("#save-banner")
     expect(page.locator("#banner-preview")).to_contain_text("Мужчина", timeout=UI_TIMEOUT)
     # Первый баннер становится баннером отчёта, и строка «Колонки» это показывает.
@@ -342,8 +352,9 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
         "aria-pressed", "true", timeout=UI_TIMEOUT
     )
 
-    # Группы показателей открыты: две колонки, ни одна не свёрнута.
-    expect(page.locator("#stat-panel .rep-metrics-col")).to_have_count(2, timeout=UI_TIMEOUT)
+    expect(page.locator('#stat-panel [data-stat="profile"][aria-checked="true"]')).to_have_text(
+        "Стандарт"
+    )
 
     # Вопросы — первая строка первой вкладки. Это итог структуры, а не
     # настройка книги, поэтому действие у неё одно: переход в «Данные».
@@ -617,7 +628,7 @@ def test_cell_weight_is_built_from_combinations(
     page.select_option("#weight-method", "cells")
     expect(page.locator("#weight-cells")).to_be_visible()
     page.click("#add-weight-dimension")
-    page.locator(".weight-dimension-source").nth(1).select_option("BRAND")
+    _choose_variable(page.locator(".weight-dimension-source-field").nth(1), "BRAND")
     cells = page.locator("#weight-cell-list .weight-cell")
     expect(cells).to_have_count(4)
     expect(page.locator("#weight-cells-sum")).to_have_text("100%")
@@ -645,7 +656,9 @@ def test_greg_weight_projects_onto_the_population(
     page.select_option("#weight-method", "greg")
     expect(page.locator("#weight-editor-kicker")).to_have_text("GREG · линейная калибровка")
     expect(page.locator("#weight-cells")).to_be_hidden()
+    page.click("#weight-options summary")
     page.fill("#weight-population", "1200000")
+    expect(page.locator("#weight-options-summary")).to_contain_text("Проекция на")
     page.fill("#weight-name", "GREG по полу")
     page.click("#save-weight")
 
@@ -744,7 +757,8 @@ def test_raking_dimension_can_be_a_saved_recoding(
     page.click('[data-picker="weight"]')
     page.click('[data-new="weight"]')
     expect(page.locator("#weight-editor")).to_be_visible(timeout=UI_TIMEOUT)
-    page.locator(".weight-dimension-source").first.select_option(f"recoding:{recoding_id}")
+    field = page.locator(".weight-dimension-source-field").first
+    _choose_variable(field, f"recoding:{recoding_id}")
     targets = page.locator(".weight-dimension").first.locator(".weight-target .lbl")
     expect(targets).to_have_text(["До 40", "40+"])
     page.fill("#weight-name", "По возрастной группе")
@@ -1150,7 +1164,6 @@ def test_top_bottom_size_renames_the_scale_toggles(
     expect(page.locator('[data-stat="scale:top2"]')).to_have_text("Top-3", timeout=UI_TIMEOUT)
     expect(page.locator('[data-stat="scale:bottom2"]')).to_have_text("Bottom-3")
 
-    page.get_by_text("Дополнительные показатели и примечания", exact=True).click()
     page.click('[data-stat="counts"]')
     expect(page.locator('[data-stat="counts"]')).to_have_attribute(
         "aria-pressed", "true", timeout=UI_TIMEOUT
@@ -1864,7 +1877,7 @@ def test_banner_category_can_be_hidden_and_renamed(
     page.click('[data-block="banner"] [data-new="banner"]')
     expect(page.locator("#banner-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.fill("#banner-name", "Пол")
-    page.locator("#banner-block-list select").first.select_option("question:SEX")
+    _choose_banner_source(page, 0, "SEX")
     page.locator("#banner-block-list .banner-categories summary").first.click()
     rows = page.locator("#banner-block-list .banner-category")
     expect(rows).to_have_count(2, timeout=UI_TIMEOUT)
@@ -1873,7 +1886,7 @@ def test_banner_category_can_be_hidden_and_renamed(
     page.click("#save-banner")
     expect(page.locator("#banner-preview")).to_contain_text("Женщины", timeout=UI_TIMEOUT)
     expect(page.locator("#banner-preview")).not_to_contain_text("Мужчина")
-    expect(page.locator("#banner-preview-count")).to_have_text("2 колонок")
+    expect(page.locator("#banner-preview-count")).to_have_text("2 колонки")
 
 
 
@@ -1889,7 +1902,7 @@ def test_banner_categories_are_merged_into_one_column(
     page.click('[data-block="banner"] [data-new="banner"]')
     expect(page.locator("#banner-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.fill("#banner-name", "Марка")
-    page.locator("#banner-block-list select").first.select_option("question:BRAND")
+    _choose_banner_source(page, 0, "BRAND")
     page.locator("#banner-block-list .banner-categories summary").first.click()
     rows = page.locator("#banner-block-list .banner-category")
     expect(rows).to_have_count(2, timeout=UI_TIMEOUT)
@@ -1898,13 +1911,13 @@ def test_banner_categories_are_merged_into_one_column(
     page.click("#save-banner")
     expect(page.locator("#banner-preview")).to_contain_text("Любая марка", timeout=UI_TIMEOUT)
     expect(page.locator("#banner-preview")).not_to_contain_text("Первая")
-    expect(page.locator("#banner-preview-count")).to_have_text("2 колонок")
+    expect(page.locator("#banner-preview-count")).to_have_text("2 колонки")
 
 
 def test_long_variable_list_is_searched_by_code_and_label(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
-    """Над длинным списком переменных — поиск по коду и подписи (GAP-018)."""
+    """Поиск по коду и подписи находится внутри списка переменных (GAP-018)."""
     source = tmp_path / "wide.sav"
     size = 60
     frame = pd.DataFrame(
@@ -1925,16 +1938,73 @@ def test_long_variable_list_is_searched_by_code_and_label(
     page.click('[data-block="banner"] [data-new="banner"]')
     expect(page.locator("#banner-editor")).to_be_visible(timeout=UI_TIMEOUT)
 
-    select = page.locator("#banner-block-list select.banner-source-first").first
-    search = page.locator("#banner-block-list .select-search").first
+    trigger = page.locator("#banner-editor .variable-select-trigger").first
+    search = page.locator("#banner-editor .variable-select-search").first
+    expect(search).to_be_hidden()
+    trigger.press("ArrowDown")
     expect(search).to_be_visible(timeout=UI_TIMEOUT)
+    expect(search).to_be_focused()
     search.fill("напиток")
-    visible = select.locator("option:not([hidden])")
+    visible = page.locator("#banner-editor .variable-select-options button:visible")
     expect(visible).to_have_count(1)
     search.press("Enter")
-    expect(select).to_have_value("question:Q07")
-    # Поиск сбрасывается после выбора: список снова полный.
-    expect(select.locator("option[hidden]")).to_have_count(0)
+    expect(trigger).to_contain_text("Q07")
+    expect(trigger).to_be_focused()
+    trigger.click()
+    expect(search).to_have_value("")
+    expect(visible).to_have_count(15)
+    assert visible.first.locator("..").evaluate("el => el.scrollHeight > el.clientHeight")
+    search.fill("Q03")
+    expect(visible).to_have_count(1)
+    expect(visible).to_contain_text("Q03")
+    search.press("Escape")
+    expect(search).to_be_hidden()
+    expect(trigger).to_contain_text("Q07")
+
+
+def test_banner_preview_uses_nested_draft_without_saving(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    page.click('[data-block="banner"] [data-new="banner"]')
+    _choose_banner_source(page, 0, "SEX")
+    page.click("#save-banner")
+    expect(page.locator("#banner-preview-count")).to_have_text("3 колонки", timeout=UI_TIMEOUT)
+
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    base = f"{live_server}/api/projects/{project_id}"
+    saved = page.request.get(base).json()["configuration"]
+    _choose_banner_source(page, 1, "BRAND")
+    expect(page.locator("#banner-preview-count")).to_be_empty()
+    page.click("#refresh-banner-preview")
+    expect(page.locator("#banner-preview-count")).to_have_text("5 колонок", timeout=UI_TIMEOUT)
+    columns = page.locator("#banner-preview .col-line")
+    expect(columns.last).to_be_in_viewport()
+    expect(columns).to_have_text([
+        "TotalБаза 240", "Мужчина → ПерваяБаза 80", "Мужчина → ВтораяБаза 40",
+        "Женщина → ПерваяБаза 80", "Женщина → ВтораяБаза 40",
+    ])
+    after_preview = page.request.get(base).json()["configuration"]
+    assert after_preview["revision"] == saved["revision"]
+    assert after_preview["banners"] == saved["banners"]
+
+    page.locator("#banner-editor .variable-select-trigger").nth(1).click()
+    search = page.locator("#banner-editor .variable-select-search").nth(1)
+    expect(search).to_be_focused()
+    search.press("Escape")
+
+    page.click("#save-banner")
+    expect(page.locator("#banner-unsaved-warning")).to_be_hidden(timeout=UI_TIMEOUT)
+    expect(page.locator("#banner-preview-count")).to_have_text("5 колонок", timeout=UI_TIMEOUT)
+    banner_id = saved["banners"][0]["id"]
+    stored = page.request.get(f"{base}/banners/{banner_id}/preview").json()["columns"]
+    assert [(column["path"], column["base"]) for column in stored] == [
+        (["Total"], 240), (["Мужчина", "Первая"], 80), (["Мужчина", "Вторая"], 40),
+        (["Женщина", "Первая"], 80), (["Женщина", "Вторая"], 40),
+    ]
 
 
 def test_derived_sav_downloads_from_the_export_menu(
@@ -2695,7 +2765,19 @@ def test_report_tasks_have_separate_tabs_and_remember_the_choice(
     _open_report_tab(page, "metrics")
     expect(page.locator("#banner-name")).to_be_hidden()
     expect(page.locator('#stat-panel [data-stat="scheme"]').first).to_be_visible()
-    expect(page.locator('#stat-panel [data-stat="pvalues"]')).to_be_hidden()
+    expect(page.locator('#stat-panel [data-stat="pvalues"]')).to_be_visible()
+    expect(page.locator('#stat-panel [data-stat="charts"]')).to_be_hidden()
+    page.click('[data-stat="scheme"][data-value="total"]')
+    expect(page.locator("#stat-confidence")).to_be_in_viewport()
+    expect(page.locator('[data-stat-group="format"]')).to_be_in_viewport(ratio=1)
+    expect(page.locator('[data-stat-group="extras"]')).to_be_in_viewport(ratio=1)
+    expect(page.locator('[data-stat-group="sheets"] summary')).to_be_in_viewport(ratio=1)
+    expect(page.locator("[data-report-apply]")).to_be_in_viewport()
+    significance = page.locator('[data-stat-group="significance"]').bounding_box()
+    rows = page.locator('[data-stat-group="rows"]').bounding_box()
+    assert significance and rows
+    assert significance["y"] == rows["y"]
+    assert significance["x"] + significance["width"] < rows["x"]
 
     for tab in ("metrics", "setup"):
         _open_report_tab(page, tab)
@@ -3208,7 +3290,7 @@ def test_report_banner_selection_requires_apply(
     _open_report_tab(page, "banners")
     page.click('[data-new="banner"]')
     page.fill("#banner-name", "Пол")
-    page.locator("#banner-block-list select").first.select_option("question:SEX")
+    _choose_banner_source(page, 0, "SEX")
     page.click("#save-banner")
     expect(page.locator("#banner-preview")).to_contain_text("Мужчина", timeout=UI_TIMEOUT)
     page.click("#close-banner-editor")

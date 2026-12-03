@@ -131,14 +131,34 @@ def preview_banner(
 ) -> dict:
     try:
         project, banner = repository.banner(project_id, banner_id)
-        validate_banner(banner, project)
-        return calculate_banner_preview(
-            repository.source_path(project_id, project), banner, project,
-        )
+        return _banner_preview(repository, project_id, project, banner)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или баннер не найдены.") from exc
     except BannerError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/banners/preview")
+def preview_banner_draft(
+    project_id: UUID,
+    definition: BannerDefinition,
+    repository: Annotated[ProjectRepository, Depends(get_repository)],
+) -> dict:
+    try:
+        project = repository.get(project_id)
+        banner = definition.model_dump(mode="json", include={"name", "blocks"}, exclude_unset=True)
+        return _banner_preview(repository, project_id, project, banner)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+    except BannerError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _banner_preview(
+    repository: ProjectRepository, project_id: UUID, project: dict, banner: dict,
+) -> dict:
+    validate_banner(banner, project)
+    return calculate_banner_preview(repository.source_path(project_id, project), banner, project)
 
 
 @router.put("/report-banner")

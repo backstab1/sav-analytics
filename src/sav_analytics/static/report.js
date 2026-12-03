@@ -188,10 +188,6 @@ function reportSheetsRow(settings) {
   </div>`;
 }
 
-// Показатели — не строка. У свойств книги значение одно («этот баннер»,
-// «этот фильтр»), а здесь их два десятка. С 10 октября у них своя
-// вкладка во всю ширину панели: группы стоят открытыми в две колонки, и
-// каждый переключатель виден без раскрытия (уточнение решения 038).
 function statSegment(name, options, value, label = "") {
   const aria = label ? ` aria-label="${escapeAttribute(label)}"` : "";
   return `<span class="seg" role="radiogroup"${aria}>${options.map(option => `
@@ -210,6 +206,13 @@ function statGroup(key, title, body) {
     <h4 class="sf-cap">${title}</h4>
     ${body}
   </section>`;
+}
+
+function statDetails(key, title, summary, body) {
+  return `<details class="task-details metric-details" data-stat-group="${key}">
+    <summary class="settings-summary"><span>${title}</span><small>${escapeHtml(summary)}</small></summary>
+    <div class="metric-fields">${body}</div>
+  </details>`;
 }
 
 function reportMetricsTab(settings) {
@@ -233,7 +236,7 @@ function reportMetricsTab(settings) {
   const row = (label, controls, title = "") =>
     `<div class="sf-row"${title ? ` title="${escapeAttribute(title)}"` : ""}><span class="sf-label">${label}</span><div class="sf-controls">${controls}</div></div>`;
   const totalWarning = scheme === "total"
-    ? '<p class="stat-hint warning-hint">Total включает саму подгруппу: выборки пересекаются, различия занижаются.</p>'
+    ? '<p class="stat-hint warning-hint">Выборки пересекаются: Total включает подгруппу и занижает различия.</p>'
     : "";
   // Пока значимость не считается, её подробности не нужны: остаётся
   // только выбор схемы. Проверки — три независимые галочки одной строкой,
@@ -242,10 +245,10 @@ function reportMetricsTab(settings) {
     { value: "off", label: "Не считать" },
     { value: "rest", label: "С остатком" },
     { value: "total", label: "С Total" },
-  ], scheme))
-    + (totalWarning ? row("", totalWarning) : "")
+  ], scheme, "Схема сравнения"))
+    + totalWarning
     + (scheme === "off" ? "" : row("Проверки",
-      statToggle("pairwise", "Попарные внутри блока", settings.compare_pairwise,
+      statToggle("pairwise", "Попарные по блоку", settings.compare_pairwise,
         "Каждая колонка блока сравнивается с каждой; результат — буквами в ячейке")
       + statToggle("bonferroni", "Bonferroni", settings.bonferroni,
         "Корректирует alpha на число сравнений внутри блока")
@@ -269,10 +272,8 @@ function reportMetricsTab(settings) {
       + (settings.wave_comparison === "control"
         ? `<label class="stat-number"><select id="stat-wave-control" aria-label="Контрольная волна">${waveOptions}</select></label>`
         : "")) : ""));
-  const format = row("Знаков у долей", statSegment("percent-decimals", ["0", "1", "2"].map(value => ({ value, label: value })), String(settings.percent_decimals), "Знаков у долей")
-    + '<span class="sf-sub">у средних</span>'
-    + statSegment("mean-decimals", ["0", "1", "2", "3"].map(value => ({ value, label: value })), String(settings.mean_decimals), "Знаков у средних"),
-  "Знаков после запятой у процентов и у средних и других показателей");
+  const format = row("Знаков у долей", statSegment("percent-decimals", ["0", "1", "2"].map(value => ({ value, label: value })), String(settings.percent_decimals), "Знаков у долей"))
+    + row("Знаков у средних", statSegment("mean-decimals", ["0", "1", "2", "3"].map(value => ({ value, label: value })), String(settings.mean_decimals), "Знаков у средних"));
   const rows = row("Набор", statSegment("profile", Object.entries(outputProfiles).map(([value, item]) => ({ value, label: item.label })), profile)
       + (profile === "custom" ? '<span class="stat-custom">свой набор</span>' : ""))
     + row("Шкалы", scaleMetricOptions.map(option => statToggle(`scale:${option.value}`, scaleMetricLabel(option, settings.scale_box), settings.scale_metrics.includes(option.value))).join("")
@@ -293,15 +294,19 @@ function reportMetricsTab(settings) {
         "Полный протокол теста в примечании к ячейке; книга заметно тяжелее")
       + statToggle("skip-reasons", "Причины пропуска", settings.note_skip_reasons,
         "Только у ячеек, где тест не выполнялся: почему. Легче полного протокола"));
-  return `<div class="task-intro"><h2>Показатели и оформление</h2><p>Настройки действуют на выбранный отчёт. Изменения сохраняются кнопкой «Применить».</p></div><div class="rep-metrics" id="stat-panel">
+  const sheetSummary = [
+    settings.show_charts && "Графики", settings.counts_sheet && "Счётчики",
+    settings.correlations && "Корреляции", settings.presentation && "PPTX",
+  ].filter(Boolean).join(" · ") || "Только основные листы";
+  return `<div class="task-intro"><h2>Показатели</h2></div><div class="rep-metrics" id="stat-panel">
     <div class="rep-metrics-col">
       ${statGroup("significance", "Значимость различий", significance)}
       ${statGroup("format", "Формат чисел", format)}
+      ${statDetails("sheets", "Дополнительные файлы и листы", sheetSummary, reportSheetsRow(settings))}
     </div>
     <div class="rep-metrics-col">
       ${statGroup("rows", "Строки в таблицах", `${rows}<p class="stat-hint muted">База выводится всегда, NPS и CSAT — полностью.</p>`)}
-      <details class="task-details"><summary>Дополнительные показатели и примечания</summary>${statGroup("extras", "Рядом с долями", extras)}</details>
-      <details class="task-details"><summary>Дополнительные файлы и листы</summary>${reportSheetsRow(settings)}</details>
+      ${statGroup("extras", "Показатели под долями и примечания", extras)}
     </div>
   </div>${reportApplyBar()}`;
 }
