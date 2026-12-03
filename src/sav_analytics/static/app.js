@@ -1,10 +1,4 @@
-const form = document.querySelector("#upload-form");
-const fileInput = document.querySelector("#file");
-const fileTitle = document.querySelector("#file-title");
-const fileCaption = document.querySelector("#file-caption");
 const errorBox = document.querySelector("#form-error");
-const submit = document.querySelector("#submit");
-const dropZone = document.querySelector("#drop-zone");
 const editor = document.querySelector("#question-editor");
 const recodeEditor = document.querySelector("#recode-editor");
 const formulaEditor = document.querySelector("#formula-editor");
@@ -161,77 +155,19 @@ const typeIcons = {
     '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 7v3.2l2 1.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
-fileInput.addEventListener("change", updateFileLabel);
-["dragenter", "dragover"].forEach(name => dropZone.addEventListener(name, event => {
-  event.preventDefault();
-  dropZone.classList.add("dragging");
-}));
-["dragleave", "drop"].forEach(name => dropZone.addEventListener(name, event => {
-  event.preventDefault();
-  dropZone.classList.remove("dragging");
-}));
-dropZone.addEventListener("drop", event => {
-  const file = event.dataTransfer.files[0];
-  if (!file) return;
-  const transfer = new DataTransfer();
-  transfer.items.add(file);
-  fileInput.files = transfer.files;
-  updateFileLabel();
-});
-
-const schemaInput = document.querySelector("#schema-file");
-const schemaClear = document.querySelector("#schema-clear");
-
-function updateSchemaLabel() {
-  const file = schemaInput.files[0];
-  schemaInput.closest(".schema-field").classList.toggle("has-file", Boolean(file));
-  schemaClear.hidden = !file;
-  document.querySelector("#schema-title").innerHTML = file
-    ? escapeHtml(file.name)
-    : "Анкета JSON <em>необязательно</em>";
-  document.querySelector("#schema-caption").textContent = file
-    ? "Подписи и тексты вопросов возьмутся из анкеты"
-    : "Вернёт подписи кодов и тексты вопросов, которых нет в Excel или не хватает в SAV";
-}
-
-schemaInput.addEventListener("change", updateSchemaLabel);
-schemaClear.addEventListener("click", () => {
-  schemaInput.value = "";
-  updateSchemaLabel();
-});
-
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  errorBox.hidden = true;
-  setBusy(submit, true, "Загружаем файл…");
-  try {
-    // Сервер принимает файл и разбирает его фоновым заданием (P5): кнопка
-    // показывает стадию и прогресс, пока задание не закончится.
-    let job = await api("/api/imports", { method: "POST", body: new FormData(form) });
-    while (job.status === "queued" || job.status === "running") {
-      setBusy(submit, true, `${job.stage || "В очереди"}… ${job.progress}%`);
-      await new Promise(resolve => setTimeout(resolve, 400));
-      job = await api(`/api/imports/${job.job_id}`);
-    }
-    if (job.status !== "complete") {
-      throw new Error(job.error || "Файл не удалось разобрать.");
-    }
-    const project = await api(`/api/projects/${job.project_id}`);
-    showProject(project);
-    const schema = project.survey_schema;
-    showToast(schema
-      ? `Проект создан · по анкете ${/\.sav$/i.test(project.original_filename) ? "дополнено" : "описано"} переменных: ${schema.completed}`
-      : "Проект создан");
-  } catch (error) {
-    showError(errorBox, error);
-  } finally {
-    setBusy(submit, false, "Создать проект");
+async function closeCurrentProject() {
+  if (!confirmDiscard(openInspectorPanel())) {
+    history.replaceState(null, "", currentRoute());
+    return;
   }
-});
-
-document.querySelector("#new-project").addEventListener("click", () => {
-  if (!confirmDiscard(openInspectorPanel())) return;
   cancelRouteRequest();
+  const request = routeRequest;
+  const pending = TablesSection.flushPending();
+  if (pending && !await pending) {
+    if (request === routeRequest) history.replaceState(null, "", currentRoute());
+    return;
+  }
+  if (request !== routeRequest) return;
   ProjectState.open(null);
   currentQuestionCode = null;
   currentRecodingId = null;
@@ -245,11 +181,11 @@ document.querySelector("#new-project").addEventListener("click", () => {
   window.Shell.setProjectOpen(false);
   writeRoute();
   window.scrollTo(0, 0);
-  form.reset();
-  updateFileLabel();
-  updateSchemaLabel();
+  ProjectUpload.reset();
   loadProjects();
-});
+}
+
+document.querySelector("#new-project").addEventListener("click", () => { void closeCurrentProject(); });
 
 // Стрелка, а не ссылка: loadProjects объявлена в library.js, после app.js.
 document.querySelector("#refresh-projects").addEventListener("click", () => loadProjects());
@@ -909,9 +845,15 @@ function renderProject() {
    после такой правки он перечитывает проект и заново раздаёт его разделам. */
 window.SavApp = {
   async refreshProject() {
-    if (!currentProject) return;
-    ProjectState.accept(await api(`/api/projects/${currentProject.id}`));
-    renderProject();
+    const projectId = currentProject?.id;
+    if (!projectId) return;
+    const generation = ProjectState.generation;
+    try {
+      const project = await api(`/api/projects/${projectId}`);
+      if (generation === ProjectState.generation && ProjectState.accept(project)) renderProject();
+    } catch (error) {
+      if (generation === ProjectState.generation) throw error;
+    }
   },
   banners() {
     return currentProject?.configuration?.banners || [];
@@ -1477,29 +1419,3 @@ function configuredWeights() {
 function findQuestion(code) {
   return configuredQuestions().find(item => item.code === code);
 }
-
-/* Выбранный файл показывается в самой зоне: значок формата, имя и размер.
-   Пустое название проекта сервер заменит именем файла — подсказка в поле
-   говорит об этом заранее. */
-function updateFileLabel() {
-  const file = fileInput.files[0];
-  const nameInput = form.elements.name;
-  dropZone.classList.toggle("has-file", Boolean(file));
-  if (!file) {
-    fileTitle.textContent = "Перетащите файл сюда";
-    fileCaption.textContent = "или нажмите, чтобы выбрать на диске";
-    nameInput.placeholder = "Если пусто — по имени файла";
-    return;
-  }
-  const extension = file.name.includes(".") ? file.name.split(".").pop().toUpperCase() : "";
-  const megabytes = file.size / 1024 / 1024;
-  dropZone.querySelector(".drop-icon b").textContent = extension;
-  fileTitle.textContent = file.name;
-  fileCaption.textContent = `${megabytes < 0.1 ? "< 0,1" : megabytes.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} МБ · нажмите, чтобы заменить`;
-  nameInput.placeholder = file.name.replace(/\.[^.]+$/, "");
-}
-
-/* Сборка переживает перезагрузку страницы (P2): задание идёт на сервере, а
-   его номер лежит в sessionStorage вкладки. Открыв тот же проект, экран
-   продолжает следить за ним и по готовности предлагает скачать файлы — сам
-   скачивать не начинает: после перезагрузки аналитик мог уже не ждать. */

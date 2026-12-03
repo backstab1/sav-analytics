@@ -26,8 +26,9 @@ from ..multiple_response import is_multiple, response_options
 from ..report_settings import resolved_report_settings
 from ..waves import wave_view
 from .builder import build_topline_artifacts, counts_report_data
+from .columns import banner_blocks
 from .data import ReportData, prepare_report_data, validate_report_questions
-from .excel_layout import banner_blocks, write_topline
+from .excel_layout import write_topline
 from .models import ReportError, StatisticalAuditEntry
 from .recording import (
     RecordingSheet,

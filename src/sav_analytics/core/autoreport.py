@@ -24,8 +24,8 @@ from typing import Any
 from uuid import uuid4
 
 from ..atomic_file import read_text, replace_file
+from .reporting.audit import report_filter_line
 from .reporting.live import LIVE_QUESTION_TYPES
-from .reporting.statistics import report_filter_line
 
 FILE = "autoreport.json"
 # Bump when a change to the reporting kernel or its projection invalidates checkpoints.

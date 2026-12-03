@@ -99,31 +99,18 @@ const TablesSection = (() => {
   // блоке, поэтому первый код и служит именем блока.
   const layout = { rows: [], cols: [], filter: [] };
 
-  /* Сохранённые таблицы проекта. `loadedKey` — таблица в том виде, в каком
-     её последний раз прочитали или записали: если в проекте она стала
-     другой (отмена, вторая вкладка), экран перечитывает раскладку.
-     `savedLayout` — раскладка экрана на момент последней записи: пока
-     текущая с ней совпадает, писать нечего. */
-  let reports = [];
-  let currentReportId = null;
-  let loadedKey = null;
-  let savedLayout = null;
-  let saveTimer = null;
-  let saving = null;
-  const SAVE_DELAY = 500;
+  const tableReports = createTableReports({
+    readLayout: layoutPayload, applyLayout, request: tablesRequest,
+    onStatus: setReportState, onUpdate: renderReportControl,
+  });
 
   function setVariables(next, context = {}) {
+    const retainDraft = tableReports.hasDraft();
     variables = next;
     byCode = new Map(next.map(item => [item.code, item]));
     const nextProject = context.projectId || null;
     const generation = ProjectState.generation;
     if (nextProject !== projectId || generation !== projectGeneration) {
-      // Другой проект: недописанная правка прежнего уже не его.
-      window.clearTimeout(saveTimer);
-      saveTimer = null;
-      saving = null;
-      currentReportId = null;
-      loadedKey = null;
       requestToken += 1;
       wrap.classList.remove("loading");
     }
@@ -131,18 +118,7 @@ const TablesSection = (() => {
     projectGeneration = generation;
     filters = context.filters || [];
     banners = context.banners || [];
-    reports = context.tableReports || [];
-    // Пока правка ждёт записи, раскладку экрана не трогаем: иначе ответ,
-    // пришедший из другого раздела, стёр бы только что отмеченное.
-    const pending = saveTimer !== null || saving !== null;
-    const report = reports.find(item => item.id === currentReportId) || null;
-    if (!pending && !report) {
-      const chosen = reports.find(item => item.id === rememberedReport()) || reports[0] || null;
-      currentReportId = chosen?.id || null;
-      applyLayout(chosen);
-    } else if (!pending && JSON.stringify(storedPayload(report)) !== loadedKey) {
-      applyLayout(report);
-    } else {
+    if (!tableReports.sync(nextProject, generation, context.tableReports || [], retainDraft)) {
       if (bannerId && !banners.some(item => item.id === bannerId)) bannerId = null;
       layout.rows = layout.rows.filter(code => byCode.get(code)?.canRow);
       layout.cols = usableBlocks(layout.cols);
@@ -198,23 +174,6 @@ const TablesSection = (() => {
     layout.cols.sort((left, right) => order.get(left[0]) - order.get(right[0]) || left.length - right.length);
   }
 
-  function storedPayload(report) {
-    return {
-      rows: [...(report?.rows || [])],
-      banner_id: report?.banner_id || null,
-      cols: (report?.cols || []).map(block => ({
-        sources: (block.sources || []).map(source => ({ kind: source.kind, ref: source.ref })),
-      })),
-      filter_id: report?.filter_id || null,
-      sheet: report?.sheet || "main",
-      measure: report?.measure || "value",
-      scale_box: report?.scale_box ?? null,
-      boxes: report?.boxes || {},
-      inverted: [...(report?.inverted || [])],
-      nets: report?.nets || {},
-    };
-  }
-
   function layoutPayload() {
     const nets = {};
     liveNets.forEach((items, code) => {
@@ -241,14 +200,8 @@ const TablesSection = (() => {
     };
   }
 
-  function isEmptyLayout(payload) {
-    return !payload.rows.length && !payload.cols.length && !payload.banner_id && !payload.filter_id;
-  }
-
-  // Переменные, которых в отчёте больше нет, не показываются, но из
-  // сохранённой таблицы не вычёркиваются, пока её не поправят.
-  function applyLayout(report) {
-    const stored = storedPayload(report);
+  // Переменные, которых в отчёте больше нет, не показываются.
+  function applyLayout(stored) {
     layout.rows = stored.rows.filter(code => byCode.get(code)?.canRow);
     layout.cols = usableBlocks(stored.cols.map(block => block.sources.map(sourceCode)));
     bannerId = stored.banner_id && banners.some(item => item.id === stored.banner_id) ? stored.banner_id : null;
@@ -264,34 +217,6 @@ const TablesSection = (() => {
     stored.inverted.forEach(code => liveInverted.add(code));
     notice = "";
     lastTable = null;
-    loadedKey = report ? JSON.stringify(stored) : null;
-    savedLayout = JSON.stringify(layoutPayload());
-  }
-
-  function reportKey() {
-    return `sav-analytics:table-report:${projectId}`;
-  }
-
-  function rememberedReport() {
-    try {
-      return localStorage.getItem(reportKey());
-    } catch {
-      return null;
-    }
-  }
-
-  function rememberReport() {
-    try {
-      if (currentReportId) localStorage.setItem(reportKey(), currentReportId);
-    } catch {
-      // Без хранилища откроется первая таблица проекта.
-    }
-  }
-
-  function scheduleSave() {
-    if (!projectId || JSON.stringify(layoutPayload()) === savedLayout) return;
-    window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => { void flushSave(); }, SAVE_DELAY);
   }
 
   function setReportState(text, title = "") {
@@ -300,93 +225,47 @@ const TablesSection = (() => {
     reportState.classList.toggle("error", Boolean(title));
   }
 
-  function tablesRequest(url, method, body) {
+  function tablesRequest(url, method, data, { keepalive = false } = {}) {
+    const body = data === undefined ? undefined : JSON.stringify(data);
     return window.SavApp.saveTables(url, {
       method,
       headers: { "Content-Type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      body,
+      keepalive: keepalive && body !== undefined
+        && new TextEncoder().encode(body).length <= 64 * 1024,
     });
-  }
-
-  function acceptReports(project) {
-    reports = project.configuration.table_reports || [];
-  }
-
-  // Записать раскладку сейчас. Первая содержательная правка в проекте без
-  // таблиц заводит «Таблицу 1»: работа не пропадает при перезагрузке.
-  async function flushSave() {
-    const generation = projectGeneration;
-    window.clearTimeout(saveTimer);
-    saveTimer = null;
-    if (saving) await saving;
-    if (generation !== ProjectState.generation) return;
-    const payload = layoutPayload();
-    const key = JSON.stringify(payload);
-    if (!projectId || key === savedLayout) return;
-    if (!currentReportId && isEmptyLayout(payload)) {
-      savedLayout = key;
-      return;
-    }
-    let saved = false;
-    const base = `/api/projects/${projectId}/tables/reports`;
-    const pending = (async () => {
-      setReportState("Сохраняем…");
-      try {
-        const project = currentReportId
-          ? await tablesRequest(`${base}/${currentReportId}`, "PUT", payload)
-          : await tablesRequest(base, "POST", payload);
-        if (generation !== ProjectState.generation) return;
-        acceptReports(project);
-        if (!currentReportId) currentReportId = reports.at(-1)?.id || null;
-        rememberReport();
-        loadedKey = JSON.stringify(storedPayload(reports.find(item => item.id === currentReportId)));
-        savedLayout = key;
-        saved = true;
-        setReportState("");
-      } catch (error) {
-        if (generation === ProjectState.generation) setReportState("Не сохранено", error.message);
-      } finally {
-        if (generation === ProjectState.generation) {
-          saving = null;
-          renderReportControl();
-        }
-      }
-    })();
-    saving = pending;
-    await pending;
-    // Правки, сделанные во время записи, уходят следующей.
-    if (saved && generation === ProjectState.generation) scheduleSave();
   }
 
   async function reportAction(run) {
     closeReportMenu();
-    await flushSave();
+    const generation = projectGeneration;
+    const pending = tableReports.flush();
+    if (pending && !await pending) return;
+    if (generation !== ProjectState.generation) return;
     try {
       await run();
     } catch (error) {
-      setReportState("Не выполнено", error.message);
+      if (generation === ProjectState.generation) setReportState("Не выполнено", error.message);
     }
+    if (generation !== ProjectState.generation) return;
     renderReportControl();
     render();
   }
 
   function openReport(id) {
-    const report = reports.find(item => item.id === id) || null;
-    currentReportId = report?.id || null;
-    rememberReport();
-    applyLayout(report);
+    tableReports.select(id);
     treesStale = true;
   }
 
   const REPORT_ACTIONS = {
     async new() {
-      acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports`, "POST", {}));
-      openReport(reports.at(-1).id);
+      tableReports.acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports`, "POST", {}));
+      openReport(tableReports.items.at(-1).id);
     },
     async copy() {
-      const index = reports.findIndex(item => item.id === currentReportId);
-      acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports/${currentReportId}/copy`, "POST"));
-      openReport(reports[index + 1].id);
+      const index = tableReports.items.findIndex(item => item.id === tableReports.currentId);
+      tableReports.acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports/${tableReports.currentId}/copy`, "POST"));
+      openReport(tableReports.items[index + 1].id);
     },
     // Очистка — обычная правка раскладки: название остаётся, а вернуть
     // прежнее можно кнопкой «Отменить».
@@ -401,11 +280,11 @@ const TablesSection = (() => {
       treesStale = true;
     },
     async delete() {
-      const report = reports.find(item => item.id === currentReportId);
+      const report = tableReports.items.find(item => item.id === tableReports.currentId);
       if (!report || !confirm(`Удалить таблицу «${report.name}»? Вернуть её можно кнопкой «Отменить».`)) return;
-      const index = reports.indexOf(report);
-      acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports/${report.id}`, "DELETE"));
-      openReport((reports[index] || reports[index - 1])?.id);
+      const index = tableReports.items.indexOf(report);
+      tableReports.acceptReports(await tablesRequest(`/api/projects/${projectId}/tables/reports/${report.id}`, "DELETE"));
+      openReport((tableReports.items[index] || tableReports.items[index - 1])?.id);
     },
   };
 
@@ -419,14 +298,14 @@ const TablesSection = (() => {
   }
 
   function renderReportControl() {
-    const current = reports.find(item => item.id === currentReportId);
+    const current = tableReports.items.find(item => item.id === tableReports.currentId);
     reportName.textContent = current?.name || "не сохранена";
     reportButton.classList.toggle("off", !current);
     reportButton.title = current ? `Таблица «${current.name}» — сохранённые таблицы проекта` : "Сохранённые таблицы проекта";
     reportButton.disabled = !projectId;
     if (reportMenu.hidden) return;
-    reportList.innerHTML = reports.length
-      ? reports.map(item => `<button type="button" role="option" class="bld-report-item" data-report="${escapeHtml(item.id)}" aria-selected="${item.id === currentReportId}">` +
+    reportList.innerHTML = tableReports.items.length
+      ? tableReports.items.map(item => `<button type="button" role="option" class="bld-report-item" data-report="${escapeHtml(item.id)}" aria-selected="${item.id === tableReports.currentId}">` +
         `<span>${escapeHtml(item.name)}</span><small>${escapeHtml(describeReport(item))}</small></button>`).join("")
       : '<p class="bld-report-empty">Сохранённых таблиц нет. Первая сохранится сама, как только вы отметите строки.</p>';
     reportMenu.querySelectorAll("[data-report-action]").forEach(button => {
@@ -462,14 +341,14 @@ const TablesSection = (() => {
     event.stopPropagation();
     const item = event.target.closest("[data-report]");
     if (item) {
-      if (item.dataset.report === currentReportId) closeReportMenu();
+      if (item.dataset.report === tableReports.currentId) closeReportMenu();
       else void reportAction(async () => openReport(item.dataset.report));
       return;
     }
     const action = event.target.closest("[data-report-action]")?.dataset.reportAction;
     if (!action) return;
     if (action === "rename") {
-      renameInput.value = reports.find(report => report.id === currentReportId)?.name || "";
+      renameInput.value = tableReports.items.find(report => report.id === tableReports.currentId)?.name || "";
       renameForm.hidden = false;
       renameInput.select();
       return;
@@ -479,10 +358,10 @@ const TablesSection = (() => {
   renameForm.addEventListener("submit", event => {
     event.preventDefault();
     const name = renameInput.value.trim();
-    if (!name || !currentReportId) return;
+    if (!name || !tableReports.currentId) return;
     void reportAction(async () => {
-      acceptReports(await tablesRequest(
-        `/api/projects/${projectId}/tables/reports/${currentReportId}`, "PATCH", { name },
+      tableReports.acceptReports(await tablesRequest(
+        `/api/projects/${projectId}/tables/reports/${tableReports.currentId}`, "PATCH", { name },
       ));
     });
   });
@@ -498,7 +377,7 @@ const TablesSection = (() => {
     if (event.key === "Escape") closeReportMenu();
   });
   // Уходя со страницы, недописанную правку отправляем сразу.
-  window.addEventListener("pagehide", () => { if (saveTimer) void flushSave(); });
+  window.addEventListener("pagehide", () => { void tableReports.flush({ keepalive: true }); });
 
   // Строкой может стать вопрос, который умеет лист книги; колонкой — то,
   // у чего есть категории: одиночный выбор с подписями или группировка.
@@ -1138,7 +1017,7 @@ const TablesSection = (() => {
     slot.textContent = parts.join(" · ");
     slot.hidden = !parts.length;
     syncSegments();
-    scheduleSave();
+    tableReports.schedule();
   }
 
   function renderParams() {
@@ -1471,114 +1350,10 @@ const TablesSection = (() => {
     });
   }
 
-  function formatNumber(value, decimals) {
-    return Number(value).toLocaleString("ru-RU", {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    });
-  }
-
-  function cellHtml(cell, index, sheetRow, total = index === 0) {
-    const classes = ["bld-val"];
-    if (total) classes.push("bld-total");
-    if (cell.value == null) {
-      const content = cell.protocol ? `<button type="button" class="bld-cell-button" data-protocol="${sheetRow}:${index}" aria-label="Причина отсутствия значения">–</button>` : "–";
-      return `<td class="${classes.join(" ")} bld-absent">${content}</td>`;
-    }
-    if (cell.small) classes.push("bld-lowbase");
-    if (cell.direction === "higher") classes.push("bld-up");
-    if (cell.direction === "lower") classes.push("bld-down");
-    const wave = cell.wave === "higher" ? '<span class="bld-wave" title="Выше волны сравнения">▴</span>'
-      : cell.wave === "lower" ? '<span class="bld-wave" title="Ниже волны сравнения">▾</span>' : "";
-    const letters = cell.higher_than?.length
-      ? `<span class="bld-sig" title="Значимо выше колонок ${cell.higher_than.join(", ")}">${cell.higher_than.join("")}</span>`
-      : "";
-    // Индекс — та же ячейка, поделённая на Total: показатель переключается
-    // без нового запроса, потому что оба числа уже пришли.
-    const asIndex = measureSelect.value === "index" && cell.index != null;
-    const weak = cell.higher_than_secondary?.length
-      ? `<span class="bld-sig bld-sig-weak" title="Выше на втором уровне доверия: ${cell.higher_than_secondary.join(", ")}">${cell.higher_than_secondary.join("")}</span>`
-      : "";
-    const text = `${wave}${formatNumber(asIndex ? cell.index : cell.value, asIndex ? 0 : cell.decimals)}${letters}${weak}`;
-    if (!cell.protocol) return `<td class="${classes.join(" ")}">${text}</td>`;
-    return `<td class="${classes.join(" ")}"><button type="button" class="bld-cell-button" data-protocol="${sheetRow}:${index}" aria-label="Протокол теста для ячейки">${text}</button></td>`;
-  }
-
-  function tableHtml(table) {
-    const columns = table.columns;
-    const width = columns.length + 1;
-    const groups = columns.map(() => "");
-    table.blocks.forEach(block => {
-      for (let index = block.first; index <= block.last; index += 1) groups[index] = block.label;
-    });
-    let head = '<thead><tr><th class="bld-rowhead bld-grouphead"></th>';
-    let cursor = 0;
-    while (cursor < columns.length) {
-      let span = 1;
-      while (groups[cursor] && cursor + span < columns.length && groups[cursor + span] === groups[cursor]) span += 1;
-      // Подпись блока — часто весь текст вопроса: в шапке две строки и
-      // многоточие, полностью — в подсказке, иначе шапка съедает экран.
-      const group = escapeHtml(groups[cursor]);
-      head += `<th class="bld-grouphead" colspan="${span}"${group ? ` title="${group}"` : ""}>${group ? `<span class="bld-clamp">${group}</span>` : "&nbsp;"}</th>`;
-      cursor += span;
-    }
-    head += '</tr><tr><th class="bld-rowhead bld-cathead" style="text-align:left">Показатель</th>';
-    columns.forEach(column => {
-      const label = escapeHtml(column.label);
-      head += `<th class="bld-cathead" title="${label}"><span class="bld-letter">${column.letter}</span><span class="bld-clamp">${label}</span></th>`;
-    });
-    head += '</tr><tr class="bld-base"><th class="bld-rowhead">База, N</th>';
-    columns.forEach(column => {
-      head += `<th class="bld-basecell${column.small ? " bld-lowbase" : ""}">${formatNumber(column.base, 0)}</th>`;
-    });
-    head += "</tr>";
-    if (columns.some(column => column.weighted_base != null)) {
-      head += '<tr class="bld-base"><th class="bld-rowhead">База, взвеш.</th>';
-      columns.forEach(column => { head += `<th class="bld-basecell">${formatNumber(column.weighted_base, 0)}</th>`; });
-      head += "</tr>";
-    }
-    head += "</thead>";
-
-    let body = "<tbody>";
-    table.questions.forEach(question => {
-      body += `<tr class="bld-qrow"><td class="bld-rowhead" colspan="${width}"><span class="bld-rowwrap">${question.consolidated ? "Блок" : escapeHtml(question.code)} · ${escapeHtml(question.label)}</span></td></tr>`;
-      question.rows.forEach(row => {
-        if (row.kind === "subquestion") {
-          body += `<tr class="bld-subrow"><td class="bld-rowhead" colspan="${width}"><span class="bld-rowwrap">${escapeHtml(row.label)}</span></td></tr>`;
-          return;
-        }
-        const rowClass = row.kind === "base" ? "bld-base" : row.derived ? "bld-derived" : "";
-        // Длинная подпись обрезается многоточием, полная — в подсказке:
-        // ячейка таблицы не держит max-width, и текст наезжал на числа.
-        const label = escapeHtml(row.label);
-        const head = `<span class="bld-rowlabel" title="${label}">${label}</span>`;
-        body += `<tr class="${rowClass}"><td class="bld-rowhead">${head}</td>`;
-        row.cells.forEach((cell, index) => { body += cellHtml(cell, index, row.sheet_row, columns[index]?.total ?? index === 0); });
-        body += "</tr>";
-      });
-    });
-    body += "</tbody>";
-
-    return `<table class="bld-grid bld-live">${head}${body}</table>`;
-  }
-
   function renderTable(table) {
     const columns = table.questions.reduce((widest, question) =>
       (question.columns?.length || 0) > widest.length ? question.columns : widest, table.columns);
-    const sections = [];
-    let ordinary = [];
-    const flush = () => {
-      if (ordinary.length) sections.push(tableHtml({ ...table, questions: ordinary }));
-      ordinary = [];
-    };
-    table.questions.forEach(question => {
-      if (question.columns) {
-        flush();
-        sections.push(tableHtml({ ...table, columns: question.columns, blocks: question.blocks, questions: [question] }));
-      } else ordinary.push(question);
-    });
-    flush();
-    wrap.innerHTML = sections.join("");
+    wrap.innerHTML = TableGrid.render(table, measureSelect.value);
     lastTable = table;
     wrap.querySelectorAll("table.bld-grid").forEach(stackStickyHeader);
     renderNetControl();
@@ -1697,7 +1472,7 @@ const TablesSection = (() => {
       const blob = await response.blob();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      const current = reports.find(item => item.id === currentReportId)?.name;
+      const current = tableReports.items.find(item => item.id === tableReports.currentId)?.name;
       link.download = scope === "report" ? "report_by_cut.xlsx" : `${current || "table"}.xlsx`;
       document.body.append(link);
       link.click();
@@ -1753,13 +1528,14 @@ const TablesSection = (() => {
     if (!button || !lastTable) return;
     event.stopPropagation();
     const [sheetRow, index] = button.dataset.protocol.split(":").map(Number);
-    const row = lastTable.questions.flatMap(question => question.rows).find(item => item.sheet_row === sheetRow);
-    const column = lastTable.columns[index];
+    const details = TableGrid.protocol(lastTable, sheetRow, index);
+    if (!details) return;
+    const { rowLabel, column, text } = details;
     protocolBox.innerHTML =
       `<div class="bld-protocol-head"><strong></strong><button type="button" class="bld-protocol-close" aria-label="Закрыть протокол">×</button></div>` +
       `<pre></pre><p class="bld-dim">Тот же текст — в примечании ячейки книги и в statistics.txt.</p>`;
-    protocolBox.querySelector("strong").textContent = `${row.label} · ${column.letter} — ${column.label}`;
-    protocolBox.querySelector("pre").textContent = row.cells[index].protocol;
+    protocolBox.querySelector("strong").textContent = `${rowLabel} · ${column.letter} — ${column.label}`;
+    protocolBox.querySelector("pre").textContent = text;
     protocolBox.querySelector(".bld-protocol-close").addEventListener("click", closeProtocol);
     protocolBox.hidden = false;
     const box = button.getBoundingClientRect();
@@ -1795,7 +1571,6 @@ const TablesSection = (() => {
     if (!picker.hidden) renderPalette();
     syncTrees();
     renderGrid();
-    scheduleSave();
   }
 
   // Экран показан — только теперь у шапки таблицы есть настоящие высоты.
@@ -2034,16 +1809,20 @@ const TablesSection = (() => {
   }
 
   async function planAction(plan, action) {
+    const generation = projectGeneration;
     const card = planCards.get(plan.id);
-    card?.querySelectorAll("button").forEach(button => { button.disabled = true; });
     const url = `${assistantBase()}/plans/${plan.id}/${action}`;
     try {
       // Раскладка, ждущая записи, должна лечь раньше плана: иначе ревизия устареет.
-      await flushSave();
+      const pending = tableReports.flush();
+      if (pending && !await pending) return;
+      if (generation !== ProjectState.generation) return;
+      card?.querySelectorAll("button").forEach(button => { button.disabled = true; });
       let result;
       try {
         result = await api(url, { method: "POST" });
       } catch (error) {
+        if (generation !== ProjectState.generation) return;
         if (action !== "revert" || error.code !== "ASSISTANT_REVERT_CONFLICT" || !confirm(error.message)) {
           throw error;
         }
@@ -2053,9 +1832,11 @@ const TablesSection = (() => {
           body: JSON.stringify({ cascade: true }),
         });
       }
+      if (generation !== ProjectState.generation) return;
       showPlan(result.plan);
       if (result.project) await window.SavApp.refreshProject();
     } catch (error) {
+      if (generation !== ProjectState.generation) return;
       pushNote(error.message);
       showPlan(plan);
     }
@@ -2063,6 +1844,7 @@ const TablesSection = (() => {
 
   async function askModel(text) {
     if (assistantBusy) return;
+    const generation = projectGeneration;
     assistantBusy = true;
     const waiting = document.createElement("div");
     waiting.className = "bld-note";
@@ -2070,19 +1852,21 @@ const TablesSection = (() => {
     log.append(waiting);
     log.scrollTop = log.scrollHeight;
     try {
-      await flushSave();
+      const pending = tableReports.flush();
+      if (pending && !await pending) return;
+      if (generation !== ProjectState.generation) return;
       const result = await api(`${assistantBase()}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, table_id: currentReportId }),
+        body: JSON.stringify({ text, table_id: tableReports.currentId }),
       });
-      waiting.remove();
+      if (generation !== ProjectState.generation) return;
       pushMessage("ai", textHtml(result.reply), null);
       if (result.plan) showPlan(result.plan);
     } catch (error) {
-      waiting.remove();
-      pushNote(error.message);
+      if (generation === ProjectState.generation) pushNote(error.message);
     } finally {
+      waiting.remove();
       assistantBusy = false;
     }
   }
@@ -2141,6 +1925,6 @@ const TablesSection = (() => {
   }
   return {
     setVariables, activate, selectQuestions,
-    flushPending() { return saving !== null || saveTimer !== null ? flushSave() : null; },
+    flushPending: tableReports.flush,
   };
 })();

@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .statistics import excel_column_name
+from .columns import excel_column_name
 from .styles import DOWN, FAINT, NEGATIVE, POSITIVE, UP
 
 BASE_FORMAT = "#,##0"

@@ -27,8 +27,9 @@ from xml.sax.saxutils import escape
 
 from ..report_books import active_book_name
 from ..report_settings import resolved_report_settings
+from .columns import banner_blocks
 from .data import ReportData
-from .excel_layout import banner_blocks, write_topline
+from .excel_layout import write_topline
 from .parameters import report_parameters
 from .recording import RecordingSheet, RecordingWorkbook, table_columns, table_questions
 from .styles import report_formats

@@ -12,7 +12,10 @@ from ..block_analysis import assess_block, clean_label, coded_variables, ordered
 from ..filtering import evaluate_filter_frame
 from ..multiple_response import answered_mask, is_multiple
 from ..not_applicable import applicable_series
+from .columns import excel_column_name
 from .models import ReportError
+from .recording import RecordingSheet, RecordingWorkbook
+from .styles import report_formats
 
 
 def write_block(
@@ -25,10 +28,6 @@ def write_block(
     context: Any,
     write_rows: Any,
 ) -> tuple[int, dict]:
-    # Imported lazily: the recording adapter also uses helpers from excel_layout.
-    from .recording import RecordingSheet, RecordingWorkbook
-    from .styles import report_formats
-
     assessment = assess_block(questions, data.variables, data.frame)
     group = questions[0]["nested_group"]
     if not assessment["compatible"]:
@@ -92,7 +91,7 @@ def write_block(
             n = int(mask.sum())
             columns.append(
                 {
-                    "letter": _letter(i + 1),
+                    "letter": excel_column_name(i + 1),
                     "total": i == 0,
                     "label": col["label"],
                     "base": n,
@@ -170,9 +169,3 @@ def write_block(
 
 def group_label(question: dict) -> str:
     return question["nested_group"].get("brand") or question["label"]
-
-
-def _letter(index: int) -> str:
-    from .excel_layout import excel_column_name
-
-    return excel_column_name(index)
