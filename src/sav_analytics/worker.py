@@ -48,7 +48,7 @@ def _repository(settings: Settings):  # type: ignore[no-untyped-def]
     )
 
 
-def _child(job_id: str, worker_id: str) -> None:
+def _child(job_id: str, worker_id: str, attempt: int) -> None:
     """Процесс одного задания: своё соединение с базой, тот же обработчик."""
     settings = Settings()
     _limit_memory(settings.job_memory_limit_mb)
@@ -58,6 +58,8 @@ def _child(job_id: str, worker_id: str) -> None:
     repository = _repository(settings)
     queue = JobQueue(repository.engine)
     job = queue.get(job_id)
+    if job["status"] != "running" or job["worker_id"] != worker_id or job["attempts"] != attempt:
+        return
     run_job(queue, repository, job, worker_id, lease_seconds=settings.job_lease_seconds)
 
 
@@ -135,7 +137,8 @@ class Worker:
         running = Running(job, time.monotonic())
         if self.settings.worker_isolation == "process":
             process = self._context.Process(
-                target=_child, args=(job["id"], self.id), name=f"job-{job['id'][:8]}"
+                target=_child, args=(job["id"], self.id, job["attempts"]),
+                name=f"job-{job['id'][:8]}",
             )
             process.start()
             running.process = process
@@ -154,6 +157,7 @@ class Worker:
     def _reap(self) -> None:
         for job_id, running in list(self.running.items()):
             state = self.queue.find(job_id)
+            attempt = running.job["attempts"]
             if running.alive():
                 if running.process is None or state is None:
                     continue
@@ -166,12 +170,13 @@ class Worker:
                         running.process.kill()
                     if state["status"] == "running":
                         if state["cancel_requested"]:
-                            self.queue.cancelled(job_id, self.id)
+                            self.queue.cancelled(job_id, self.id, attempt=attempt)
                         else:
                             self.queue.fail(
                                 job_id, self.id,
                                 error="Задание выполнялось дольше допустимого и остановлено.",
                                 code="JOB_TIMEOUT",
+                                attempt=attempt,
                             )
                     del self.running[job_id]
                 continue
@@ -184,6 +189,7 @@ class Worker:
                     error="Процесс задания завершился аварийно.",
                     code="WORKER_CRASHED",
                     retryable=True,
+                    attempt=attempt,
                 )
                 logger.error("Job process crashed", extra={"job_id": job_id, "exitcode": code})
             else:

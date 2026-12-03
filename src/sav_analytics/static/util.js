@@ -11,6 +11,37 @@
    (настройки отчёта), и повтор молча вернул бы прежнее значение. */
 const ownWrites = { projectId: null, revisions: new Set(), pending: new Map() };
 
+const ProjectState = (() => {
+  let project = null;
+  let generation = 0;
+  return {
+    get current() { return project; },
+    get generation() { return generation; },
+    open(snapshot) {
+      project = snapshot;
+      generation += 1;
+      ownWrites.projectId = snapshot?.id ?? null;
+      ownWrites.revisions.clear();
+      ownWrites.pending.clear();
+    },
+    accept(snapshot) {
+      if (!snapshot || snapshot.id !== project?.id) return false;
+      if (snapshot.configuration.revision < project.configuration.revision) return false;
+      project = snapshot;
+      return true;
+    },
+    check(generationAtStart) {
+      if (generationAtStart !== generation) {
+        const error = new Error("Запрос завершился после перехода в другой проект.");
+        error.code = "PROJECT_CHANGED";
+        throw error;
+      }
+    },
+  };
+})();
+
+Object.defineProperty(window, "currentProject", { get: () => ProjectState.current });
+
 async function api(url, options = {}, retried = false) {
   const method = (options.method || "GET").toUpperCase();
   const projectPrefix = currentProject ? `/api/projects/${currentProject.id}` : null;
@@ -18,14 +49,16 @@ async function api(url, options = {}, retried = false) {
     return sendApi(url, options, retried);
   }
   const projectId = currentProject.id;
+  const generation = ProjectState.generation;
   if (ownWrites.projectId !== projectId) {
     ownWrites.projectId = projectId;
     ownWrites.revisions.clear();
   }
   const token = {};
   const write = sendApi(url, options, false, token).then(payload => {
-    const revision = payload?.configuration?.revision;
-    if (payload?.id === projectId && revision && ownWrites.projectId === projectId) {
+    const revision = (payload?.project || payload)?.configuration?.revision;
+    if ((payload?.project || payload)?.id === projectId && revision
+      && ProjectState.generation === generation) {
       ownWrites.revisions.add(revision);
     }
     return payload;
@@ -41,7 +74,9 @@ async function sendApi(url, options = {}, retried = false, token = null) {
   const projectPrefix = currentProject ? `/api/projects/${currentProject.id}` : null;
   const basis = currentProject?.configuration;
   const revision = basis?.revision;
-  if (projectPrefix && url.startsWith(projectPrefix) && method !== "GET" && revision) {
+  const projectRequest = projectPrefix && (url === projectPrefix || url.startsWith(projectPrefix + "/"));
+  const generation = ProjectState.generation;
+  if (projectRequest && method !== "GET" && revision) {
     const headers = new Headers(options.headers || {});
     headers.set("If-Match", String(revision));
     options = { ...options, headers };
@@ -54,8 +89,9 @@ async function sendApi(url, options = {}, retried = false, token = null) {
   } catch {
     payload = { detail: responseText || `Ошибка сервера ${response.status}` };
   }
-  if (response.status === 409 && payload.error_code === "CONFIGURATION_CONFLICT" && currentProject && !retried) {
-    return resolveRevisionConflict(url, options, payload, token, basis);
+  if (projectRequest) ProjectState.check(generation);
+  if (response.status === 409 && payload.error_code === "CONFIGURATION_CONFLICT" && projectRequest && !retried) {
+    return resolveRevisionConflict(url, options, payload, token, basis, generation, projectPrefix);
   }
   if (!response.ok) {
     // Код ошибки нужен тем, кто предлагает следующий шаг по её виду.
@@ -64,8 +100,10 @@ async function sendApi(url, options = {}, retried = false, token = null) {
     throw error;
   }
   // Любая правка проекта — новый шаг истории: кнопки отмены узнают об этом сразу.
-  if (projectPrefix && url.startsWith(projectPrefix) && method !== "GET") {
-    window.setTimeout(() => refreshProjectHistory(), 0);
+  if (projectRequest && method !== "GET") {
+    window.setTimeout(() => {
+      if (ProjectState.generation === generation) refreshProjectHistory();
+    }, 0);
   }
   return payload;
 }
@@ -121,19 +159,21 @@ function askConflictChoice(sections, mine, theirs) {
   });
 }
 
-async function resolveRevisionConflict(url, options, payload, token, basis) {
+async function resolveRevisionConflict(url, options, payload, token, basis, generation, projectUrl) {
   // Сначала дождаться своих записей в пути: ревизию, которую создала уже
   // применённая сервером своя запись, вкладка узнает только из её ответа.
   const sent = Number(new Headers(options.headers).get("If-Match"));
   const others = [...ownWrites.pending].filter(([key]) => key !== token).map(([, settled]) => settled);
   await Promise.all(others.map(settled => Promise.race([settled, delay(5000)])));
-  const response = await fetch(`/api/projects/${currentProject.id}`);
+  ProjectState.check(generation);
+  const response = await fetch(projectUrl);
   if (!response.ok) throw new Error(payload.detail || "Проект изменён в другом окне.");
   const fresh = await response.json();
+  ProjectState.check(generation);
   if (ownChangesOnly(fresh, sent) && sectionUntouched(url, basis, fresh)) {
     // Проект менялся только этой вкладкой и не в том разделе, который пишет
     // запрос: повтор на новой ревизии ничего не перезапишет.
-    currentProject = fresh;
+    ProjectState.accept(fresh);
     return sendApi(url, options, false, token);
   }
   const choice = await askConflictChoice(
@@ -141,14 +181,15 @@ async function resolveRevisionConflict(url, options, payload, token, basis) {
     currentProject.configuration.revision,
     fresh.configuration.revision,
   );
+  ProjectState.check(generation);
   if (choice === "retry") {
     // Новая ревизия подставится в If-Match при повторе; проект целиком
     // вызывающий получит ответом, как при обычном сохранении.
-    currentProject = fresh;
+    ProjectState.accept(fresh);
     return api(url, options, true);
   }
   if (choice === "reload") {
-    currentProject = fresh;
+    ProjectState.accept(fresh);
     renderProject();
     throw new Error("Проект перезагружен с изменениями из другого окна. Ваш ввод остался в редакторе — проверьте и сохраните снова.");
   }

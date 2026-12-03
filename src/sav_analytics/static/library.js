@@ -165,7 +165,7 @@ document.querySelector("#project-list").addEventListener("click", async event =>
   button.disabled = true;
   try {
     if (open) {
-      showProject(await api(`/api/projects/${open.dataset.projectId}`));
+      await openLibraryProject(open.dataset.projectId);
       return;
     }
     if (copy) {

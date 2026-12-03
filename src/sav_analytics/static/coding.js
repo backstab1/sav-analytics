@@ -461,8 +461,8 @@ async function saveAnswer(codeframe, key, change) {
     body: JSON.stringify(body),
   });
   try {
-    if ("codes" in change) currentProject = await put(base, { key, codes: change.codes });
-    if ("tone" in change) currentProject = await put(`${base}/tone`, { key, tone: change.tone });
+    if ("codes" in change) ProjectState.accept(await put(base, { key, codes: change.codes }));
+    if ("tone" in change) ProjectState.accept(await put(`${base}/tone`, { key, tone: change.tone }));
     renderProject();
     const fresh = codeframeById(codeframe.id);
     const answers = articleFor(codeframe.id)?.querySelector(".answers-wrap");
@@ -620,7 +620,7 @@ async function saveCodebook(codeframe) {
     id: theme.id, name: theme.name.trim(), parent_id: theme.parent_id, description: theme.description || "",
   }));
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -631,7 +631,7 @@ async function saveCodebook(codeframe) {
         sentiment: state.draft.sentiment,
         other_threshold: state.draft.other_threshold,
       }),
-    });
+    }));
     renderProject();
     const fresh = codeframeById(codeframe.id);
     const added = fresh.themes.length > codeframe.themes.length;
@@ -701,11 +701,11 @@ async function importCodebook(codeframe, input) {
   if (!file) return;
   try {
     const definition = JSON.parse(await file.text());
-    currentProject = await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}/import`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/codeframes/${codeframe.id}/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(definition),
-    });
+    }));
     renderProject();
     const fresh = codeframeById(codeframe.id);
     stateFor(fresh).draft = draftFrom(fresh);
@@ -739,7 +739,7 @@ async function onCodingJobFinished(job) {
   const freshProject = await api(`/api/projects/${job.project_id}`);
   if (currentProject?.id !== job.project_id) return;
   if (freshProject.configuration.revision >= currentProject.configuration.revision) {
-    currentProject = freshProject;
+    ProjectState.accept(freshProject);
   }
   renderProject();
   const codeframe = codeframeById(job.subject);
@@ -804,7 +804,7 @@ document.querySelector("#recognize-apply").addEventListener("click", async () =>
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question_codes: codes }),
     });
-    currentProject = result.project;
+    ProjectState.accept(result.project);
     result.jobs.forEach(job => aiJobsKnown.set(job.job_id, job));
     closeSheet();
     renderProject();

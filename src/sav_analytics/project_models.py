@@ -30,6 +30,8 @@ class _StoredModel(BaseModel):
 class StoredSource(_StoredModel):
     size: int = Field(ge=1)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    generation: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    dataset_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class StoredQuestion(_StoredModel):

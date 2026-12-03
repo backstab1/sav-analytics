@@ -1,12 +1,20 @@
 """Новая волна в существующий проект (PQ.8)."""
 
+import json
 from pathlib import Path
+from uuid import UUID
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pandas as pd
 import pyreadstat
 from fastapi.testclient import TestClient
 
 from sav_analytics.api import app, get_repository
+from sav_analytics.jobs import dispatch
+from sav_analytics.jobs.runtime import run_job
+from sav_analytics.report_cache import get_report_artifact
+from sav_analytics.report_jobs import start_report_job
 from sav_analytics.repository import ProjectRepository
 
 
@@ -35,6 +43,67 @@ def _upload(client: TestClient, path: Path, url: str, method: str = "post"):
         return getattr(client, method)(
             url, files={"file": (path.name, stream, "application/octet-stream")}
         )
+
+
+def test_rejected_source_replacement_leaves_the_active_dataset(tmp_path: Path) -> None:
+    repository = ProjectRepository(tmp_path / "projects", max_upload_bytes=10_000_000)
+    app.dependency_overrides[get_repository] = lambda: repository
+    old, new = tmp_path / "old.sav", tmp_path / "new.sav"
+    for path, rows in ((old, 40), (new, 60)):
+        _write(path, rows=rows, labels={1: "A", 2: "B"})
+    try:
+        with TestClient(app) as client:
+            project = _upload(client, old, "/api/projects").json()
+            identifier = UUID(project["id"])
+            base = f"/api/projects/{identifier}"
+            repository.rename(identifier, "Concurrent edit")
+            with new.open("rb") as stream:
+                response = client.put(
+                    f"{base}/source", files={"file": (new.name, stream)},
+                    headers={"If-Match": str(project["configuration"]["revision"])},
+                )
+            assert response.status_code == 409, response.text
+            assert repository.source_path(identifier).read_bytes() == old.read_bytes()
+            assert client.get(base).json()["source"] == project["source"]
+            table = client.post(f"{base}/tables/preview", json={"questions": ["SCORE"]})
+            assert table.json()["columns"][0]["base"] == 40
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_queued_report_uses_its_dataset_after_two_source_replacements(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    repository = ProjectRepository(tmp_path / "projects", max_upload_bytes=10_000_000)
+    monkeypatch.setattr(dispatch, "submit", lambda *_args: None)
+    snapshots = []
+    for rows in (40, 60, 80):
+        path = tmp_path / f"source-{rows}.sav"
+        _write(path, rows=rows, labels={1: "A", 2: "B"})
+        with path.open("rb") as stream:
+            if rows == 40:
+                project = repository.create("Survey", path.name, stream)
+                identifier = UUID(project["id"])
+            else:
+                project, _diff = repository.replace_source(identifier, path.name, stream)
+        if rows != 80:
+            started = start_report_job(repository, identifier, project)
+            snapshots.append((started["job_id"], rows, project["source"]["dataset_sha256"]))
+
+    queue = dispatch.queue_for(repository)
+    for job_id, rows, sha256 in snapshots:
+        job = queue.claim("test-worker", lease_seconds=60, job_id=job_id)
+        assert job is not None
+        assert run_job(queue, repository, job, "test-worker") == "complete"
+        artifact_id = queue.get(job_id)["result"]["artifact_id"]
+        report = get_report_artifact(repository, identifier, artifact_id)
+        manifest = json.loads(report.topline_path.with_name("manifest.json").read_text("utf-8"))
+        assert manifest["source_sha256"] == sha256
+        with ZipFile(report.topline_path) as workbook:
+            sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        cell = sheet.find(".//{*}c[@r='B5']/{*}v")
+        assert cell is not None
+        assert cell.text == str(rows)
 
 
 def test_new_wave_keeps_configuration_and_reports_structure_changes(tmp_path: Path) -> None:

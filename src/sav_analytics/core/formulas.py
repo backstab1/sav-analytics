@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 import pyreadstat
 
+from ..source_files import project_directory
 from .open_text import codeframe_columns, codeframe_text_variable, load_coding, theme_owners
 
 
@@ -479,7 +480,7 @@ def read_project_frame(
             continue
         computed.add(codeframe["id"])
         text_variable = codeframe_text_variable(codeframe, project)  # type: ignore[arg-type]
-        coding = load_coding(Path(path).parent, codeframe.get("coding_ref"))
+        coding = load_coding(project_directory(Path(path), project), codeframe.get("coding_ref"))
         for column, values in codeframe_columns(frame[text_variable], codeframe, coding).items():
             frame[column] = values
     for name in wanted:

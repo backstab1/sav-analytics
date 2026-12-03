@@ -13,7 +13,6 @@ const filterEditor = document.querySelector("#filter-editor");
 const weightEditor = document.querySelector("#weight-editor");
 const reportSettingsForm = document.querySelector("#report-settings-form");
 const notApplicableEditor = document.querySelector("#not-applicable-editor");
-let currentProject = null;
 let currentQuestionCode = null;
 let currentRecodingId = null;
 let currentFormulaId = null;
@@ -232,7 +231,8 @@ form.addEventListener("submit", async event => {
 
 document.querySelector("#new-project").addEventListener("click", () => {
   if (!confirmDiscard(openInspectorPanel())) return;
-  currentProject = null;
+  cancelRouteRequest();
+  ProjectState.open(null);
   currentQuestionCode = null;
   currentRecodingId = null;
   currentBannerId = null;
@@ -805,7 +805,7 @@ document.querySelector("#question-form").addEventListener("submit", async event 
   editorError.hidden = true;
   setBusy(saveButton, true, "Сохраняем…");
   try {
-    currentProject = await api(
+    ProjectState.accept(await api(
       `/api/projects/${currentProject.id}/questions/${encodeURIComponent(currentQuestionCode)}`,
       {
         method: "PATCH",
@@ -824,8 +824,8 @@ document.querySelector("#question-form").addEventListener("submit", async event 
           ...collectQuestionOutput(),
         }),
       },
-    );
-    currentProject = await api(
+    ));
+    ProjectState.accept(await api(
       `/api/projects/${currentProject.id}/questions/${encodeURIComponent(currentQuestionCode)}/base`,
       {
         method: "PUT",
@@ -834,7 +834,7 @@ document.querySelector("#question-form").addEventListener("submit", async event 
           filter_id: document.querySelector("#question-base-filter").value || null,
         }),
       },
-    );
+    ));
     // Сохранено: дальше только перерисовка. Пока идёт превью, аналитик уже
     // видит новую таблицу и может открыть другой вопрос — без вопроса о
     // «несохранённых изменениях».
@@ -859,7 +859,7 @@ function showProject(project, view = "data") {
   selectedQuestionCodes.clear();
   questionSelectionAnchor = null;
   document.querySelector("#bulk-bar").hidden = true;
-  currentProject = project;
+  ProjectState.open(project);
   currentQuestionCode = null;
   currentRecodingId = null;
   currentBannerId = null;
@@ -910,7 +910,7 @@ function renderProject() {
 window.SavApp = {
   async refreshProject() {
     if (!currentProject) return;
-    currentProject = await api(`/api/projects/${currentProject.id}`);
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}`));
     renderProject();
   },
   banners() {
@@ -921,8 +921,8 @@ window.SavApp = {
      ревизию, иначе следующая запись из любого раздела упадёт конфликтом. */
   async saveTables(url, options) {
     const project = await api(url, options);
-    currentProject = project;
-    return project;
+    ProjectState.accept(project);
+    return currentProject;
   },
 };
 
@@ -1295,11 +1295,11 @@ function selectedReportBannerId() {
 async function assignReportBanner(bannerId, button) {
   button.disabled = true;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/report-banner`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/report-banner`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ banner_id: bannerId }),
-    });
+    }));
     renderProject();
     showToast(bannerId ? "Баннер будет использован в Excel" : "В Excel останется только Total");
   } catch (error) {
@@ -1312,11 +1312,11 @@ async function assignReportBanner(bannerId, button) {
 async function assignReportFilter(filterId, button) {
   button.disabled = true;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/report-filter`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/report-filter`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filter_id: filterId }),
-    });
+    }));
     renderProject();
     showToast(filterId ? "Правило применено ко всему отчёту" : "Общий фильтр отчёта снят");
   } catch (error) {
@@ -1356,7 +1356,7 @@ async function refreshStructure() {
   const button = document.querySelector("#refresh-structure");
   setBusy(button, true, "Распознаём…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/structure/refresh`, { method: "POST" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/structure/refresh`, { method: "POST" }));
     currentQuestionCode = null;
     editor.hidden = true;
     renderProject();

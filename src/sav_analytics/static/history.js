@@ -45,7 +45,7 @@ async function stepProjectHistory(direction) {
   showInspector(null);
   button.disabled = true;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/${direction}`, { method: "POST" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/${direction}`, { method: "POST" }));
     renderProject();
     showToast(direction === "undo" ? "Изменение отменено" : "Изменение возвращено");
   } catch (error) {

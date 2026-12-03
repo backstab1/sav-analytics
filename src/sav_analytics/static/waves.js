@@ -144,11 +144,11 @@ async function setWaveView(mode, value = null) {
   if (!confirmDiscard(openInspectorPanel())) return;
   closeAllInspectors();
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/waves/view`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/waves/view`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode, value: value == null ? null : Number(value) }),
-    });
+    }));
     // Числа, посчитанные по прежней волне, больше не верны.
     [recodePreviewCache, filterPreviewCache, readyWeightCache, recodeSourceValuesCache].forEach(cache => cache.clear());
     renderProject();
@@ -201,11 +201,11 @@ document.querySelector("#waves-body").addEventListener("change", async event => 
   if (!input) return;
   const id = input.closest("[data-wave-id]").dataset.waveId;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/waves/${id}`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/waves/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ label: input.value.trim() }),
-    });
+    }));
     renderProject();
     showToast("Волна переименована");
   } catch (error) {
@@ -219,7 +219,7 @@ document.querySelector("#waves-body").addEventListener("click", async event => {
   const item = button.closest("[data-wave-id]");
   if (!confirm(`Удалить волну «${item.querySelector("input").value}»? Её строки уйдут из массива, история отмены начнётся заново.`)) return;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/waves/${item.dataset.waveId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/waves/${item.dataset.waveId}`, { method: "DELETE" }));
     renderProject();
     openWavesSheet();
     showToast("Волна удалена");
@@ -355,11 +355,11 @@ document.querySelector("#wave-map-apply").addEventListener("click", async () => 
   const added = [...document.querySelectorAll("#wave-map-body [data-wave-add]:checked")].map(input => input.dataset.waveAdd);
   setBusy(apply, true, "Складываем волны…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/waves`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/waves`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ staging_id: wavePreview.staging_id, label, mapping: waveMapping, added }),
-    });
+    }));
     wavePreview = null;
     closeSheet();
     renderProject();

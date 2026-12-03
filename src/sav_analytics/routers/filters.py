@@ -32,7 +32,7 @@ def filter_source_options(
     try:
         project = repository.get(project_id)
         return condition_source_options(
-            repository.source_path(project_id), {"kind": kind, "ref": ref}, project
+            repository.source_path(project_id, project), {"kind": kind, "ref": ref}, project
         )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
@@ -97,7 +97,9 @@ def preview_filter(
 ) -> dict:
     try:
         project, definition = repository.filter(project_id, filter_id)
-        return calculate_filter_preview(repository.source_path(project_id), definition, project)
+        return calculate_filter_preview(
+            repository.source_path(project_id, project), definition, project,
+        )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или фильтр не найдены.") from exc
     except FilterError as exc:
@@ -113,7 +115,9 @@ def preview_filter_draft(
     payload = definition.model_dump(mode="json")
     try:
         project = repository.get(project_id)
-        return calculate_filter_preview(repository.source_path(project_id), payload, project)
+        return calculate_filter_preview(
+            repository.source_path(project_id, project), payload, project,
+        )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     except FilterError as exc:

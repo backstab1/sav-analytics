@@ -50,7 +50,7 @@ def list_cards(
     """Все карточки рабочей области, посчитанные вместе: поправка BH — на все."""
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     cards = project["configuration"].get("analysis_cards", [])
@@ -68,7 +68,7 @@ def describe_variable(
     try:
         project = repository.get(project_id)
         return variable_profile(
-            repository.source_path(project_id), project, {"kind": kind, "ref": ref}
+            repository.source_path(project_id, project), project, {"kind": kind, "ref": ref}
         )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
@@ -112,7 +112,7 @@ def list_models(
     """Сохранённые модели, посчитанные на общем фильтре и весе отчёта."""
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     models = project["configuration"].get("analysis_models", [])
@@ -151,7 +151,7 @@ def _method(project_id: UUID, repository: ProjectRepository, run) -> dict:  # ty
 
     try:
         project = repository.get(project_id)
-        return run(repository.source_path(project_id), project)
+        return run(repository.source_path(project_id, project), project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     except MethodError as exc:

@@ -47,9 +47,29 @@ fi
 
 PROJECTS=$(psql -tAc "select count(*) from projects" "$TARGET_DB" | tr -d '\r')
 MISSING=0
-for id in $(psql -tAc "select id from projects" "$TARGET_DB" | tr -d '\r'); do
-    [ -f "$TARGET_DATA/projects/$id/source.sav" ] || { echo "нет source.sav у $id" >&2; MISSING=$((MISSING + 1)); }
-done
+SOURCES=$(psql -tA -F '|' -c "
+    select id, document::jsonb #>> '{source,generation}',
+        document::jsonb #>> '{source,dataset_sha256}'
+    from projects
+" "$TARGET_DB" | tr -d '\r')
+while IFS='|' read -r id generation checksum; do
+    [ -n "$id" ] || continue
+    directory="$TARGET_DATA/projects/$id"
+    case "$generation" in
+        '') ;;
+        *[!0-9a-f]*) echo "некорректная версия массива у $id" >&2; MISSING=$((MISSING + 1)); continue ;;
+        *) directory="$directory/sources/$generation" ;;
+    esac
+    if [ ! -f "$directory/source.sav" ]; then
+        echo "нет рабочего SAV у $id" >&2
+        MISSING=$((MISSING + 1))
+    elif [ -n "$checksum" ] && ! printf '%s  %s\n' "$checksum" "$directory/source.sav" | sha256sum -c --status; then
+        echo "не совпадает SHA рабочего SAV у $id" >&2
+        MISSING=$((MISSING + 1))
+    fi
+done <<EOF
+$SOURCES
+EOF
 [ "$MODE" = "--into-empty" ] || psql -qc "drop database sav_restore_check" postgres
 
 echo "Проектов: $PROJECTS, без исходника: $MISSING, время: $(( $(date +%s) - STARTED )) с"

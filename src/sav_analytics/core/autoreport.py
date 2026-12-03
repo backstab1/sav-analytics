@@ -23,13 +23,13 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from ..atomic_file import replace_file
+from ..atomic_file import read_text, replace_file
 from .reporting.live import LIVE_QUESTION_TYPES
 from .reporting.statistics import report_filter_line
 
 FILE = "autoreport.json"
 # Bump when a change to the reporting kernel or its projection invalidates checkpoints.
-CALCULATION_VERSION = 1
+CALCULATION_VERSION = 3
 # Те же типы, что принимает баннер ядра (core/banner.py).
 BANNER_TYPES = {"single_choice", "multiple_choice_dichotomy", "multiple_choice_categorical"}
 MAX_BANNER = 4
@@ -56,7 +56,7 @@ def load(project_dir: Path) -> dict[str, Any]:
     if not path.is_file():
         return empty_state()
     try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored = json.loads(read_text(path))
     except (OSError, ValueError):
         return empty_state()
     return {**empty_state(), **stored}
@@ -261,6 +261,10 @@ def table_numbers(live: dict[str, Any]) -> list[dict[str, Any]]:
                     ),
                     "direction": cell.get("direction"),
                     "small": cell.get("small", False),
+                    **{
+                        key: cell[key] for key in ("base", "denominator", "wave", "comparisons")
+                        if key in cell
+                    },
                 }
                 for cell in row["cells"]
             ]
@@ -290,6 +294,17 @@ def numbers_for_model(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "label": row["label"],
                         "unit": row.get("unit", "percent"),
                         "values": [cell["value"] for cell in row["cells"]],
+                        **(
+                            {"bases": [cell.get("base") for cell in row["cells"]]}
+                            if any("base" in cell for cell in row["cells"]) else {}
+                        ),
+                        **(
+                            {"weight_sums": [cell.get("denominator") for cell in row["cells"]]}
+                            if any(column.get("weighted_base") is not None
+                                   for column in table["columns"])
+                            and any(cell.get("denominator") is not None for cell in row["cells"])
+                            else {}
+                        ),
                         "significant": [
                             {"higher": "выше", "lower": "ниже"}.get(cell["direction"] or "", "")
                             for cell in row["cells"]

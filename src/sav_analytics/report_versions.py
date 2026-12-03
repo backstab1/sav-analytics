@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import platform
+from datetime import datetime
 from functools import lru_cache
 from importlib import metadata as package_metadata
 from typing import Any
@@ -22,6 +23,7 @@ from .actor import current_actor_id
 from .db.engine import aware, utcnow
 from .db.schema import report_versions
 from .project_models import CONFIGURATION_SCHEMA_VERSION
+from .source_files import dataset_sha256
 
 _STACK = ("numpy", "pandas", "scipy", "pyreadstat", "XlsxWriter")
 
@@ -54,6 +56,7 @@ def record(
     project: dict[str, Any],
     files: dict[str, Any],
     job_id: str | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> None:
     """Записать версию; повторная сборка того же артефакта версию не меняет."""
     configuration = project.get("configuration", {})
@@ -65,18 +68,24 @@ def record(
                     artifact_id=artifact_id,
                     kind=kind,
                     job_id=job_id,
-                    created_at=utcnow(),
-                    created_by=current_actor_id(),
+                    created_at=utcnow() if provenance is None
+                    else datetime.fromisoformat(provenance["created_at"]),
+                    created_by=current_actor_id() if provenance is None
+                    else provenance["created_by"],
                     configuration_revision=int(configuration.get("revision", 1)),
-                    source_sha256=(project.get("source") or {}).get("sha256"),
+                    source_sha256=dataset_sha256(project),
                     schema_version=configuration.get("schema_version"),
-                    environment=json.dumps(environment(), ensure_ascii=False),
+                    environment=json.dumps(
+                        environment() if provenance is None else provenance["environment"],
+                        ensure_ascii=False,
+                    ),
                     parameters=json.dumps(configuration, ensure_ascii=False, sort_keys=True),
                     files=json.dumps(files, ensure_ascii=False),
                 )
             )
     except IntegrityError:
-        pass
+        if get(engine, project_id, artifact_id) is None:
+            raise
 
 
 def get(engine: sa.engine.Engine, project_id: str, artifact_id: str) -> dict[str, Any] | None:

@@ -38,6 +38,7 @@ from ..core.survey_schema import (
 from ..core.tabular_import import TabularImportError, convert_to_sav, enrich_sav, is_tabular
 from ..core.wave_import import WaveDiff, compare_structures
 from ..project_models import CONFIGURATION_SCHEMA_VERSION, validate_stored_project
+from ..source_files import file_sha256
 from .store import (
     STRUCTURE_VERSION,
     InvalidUploadError,
@@ -158,7 +159,12 @@ class ProjectLifecycle(ProjectStore):
                 "name": name.strip() or Path(original_filename).stem,
                 "created_at": created_at,
                 "original_filename": original_filename,
-                "source": {"size": staged["size"], "sha256": staged["sha256"]},
+                "source": {
+                    "size": staged["size"],
+                    "sha256": staged["sha256"],
+                    "dataset_sha256": file_sha256(source_path)
+                    if staged["tabular"] or schema is not None else staged["sha256"],
+                },
                 **(
                     {
                         "survey_schema": {
@@ -212,14 +218,15 @@ class ProjectLifecycle(ProjectStore):
         return project
 
     def inspect_new_wave(
-        self, project_id: UUID, original_filename: str, source: BinaryIO
+        self, project_id: UUID, original_filename: str, source: BinaryIO,
+        *, project: dict | None = None,
     ) -> tuple[WaveDiff, Path, str, int]:
         """Разобрать новый файл для проекта: расхождения структуры и сам файл.
 
         Файл остаётся во временной папке проекта: если аналитик подтвердит
         замену, он станет источником, если нет — будет удалён.
         """
-        project = self.get(project_id)
+        project = self.get(project_id) if project is None else project
         tabular = is_tabular(original_filename)
         if not original_filename.lower().endswith(".sav") and not tabular:
             raise InvalidUploadError("Допускаются файлы SAV, CSV, TSV и XLSX.")
@@ -242,7 +249,10 @@ class ProjectLifecycle(ProjectStore):
                 raise InvalidUploadError("Загружен пустой файл.")
             # Анкета проекта подходит и новой волне: Excel волны получает те же
             # подписи, что получил первый.
-            schema = _stored_schema(self.root / str(project_id))
+            schema_path = self.source_path(project_id, project).parent / SCHEMA_FILE
+            schema = _stored_schema(schema_path.parent)
+            if schema is not None:
+                shutil.copy2(schema_path, staging / SCHEMA_FILE)
             if tabular:
                 try:
                     convert_to_sav(upload_path, source_path, schema)
@@ -272,15 +282,16 @@ class ProjectLifecycle(ProjectStore):
             raise InvalidUploadError(str(exc)) from exc
         project = self.get(project_id)
         project_dir = self.root / str(project_id)
-        original = next(project_dir.glob("original.*"), None)
+        original = self.original_path(project_id, project)
         staging = project_dir / f".schema-{uuid4()}"
         staging.mkdir()
         try:
             tabular = original is not None and is_tabular(original.name)
             # Расчёт всегда из того, что загрузил аналитик: повторная анкета
             # не накладывается на SAV, уже дополненный прежней.
-            base = original if original is not None else project_dir / "source.sav"
+            base = original if original is not None else self.source_path(project_id, project)
             if tabular:
+                shutil.copy2(base, staging / base.name)
                 try:
                     matched = convert_to_sav(base, staging / "source.sav", schema)
                 except TabularImportError as exc:
@@ -295,12 +306,7 @@ class ProjectLifecycle(ProjectStore):
                     "Анкета меняет структуру так, что рвутся связи проекта: "
                     + " ".join(diff.blocking)
                 )
-            if not tabular and not (staging / "original.sav").exists():
-                # Анкете нечего дописать в SAV: исходник снова сам рабочий файл.
-                for stale in project_dir.glob("original.*"):
-                    stale.unlink()
-            for item in staging.iterdir():
-                os.replace(item, project_dir / item.name)
+            self._stage_source_version(project_id, project, staging)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         project = self._merged_structure(project_id, project)
@@ -324,21 +330,17 @@ class ProjectLifecycle(ProjectStore):
         слиянием, что «Перераспознать структуру». Замена отклоняется, если
         новый файл разрывает связи конфигурации.
         """
+        project = self.get(project_id)
         diff, staging, digest, size = self.inspect_new_wave(
-            project_id, original_filename, source
+            project_id, original_filename, source, project=project,
         )
-        project_dir = self.root / str(project_id)
         try:
             if diff.blocking:
                 raise InvalidUploadError(
                     "Новый файл разрывает связи проекта: " + " ".join(diff.blocking)
                 )
-            project = self.get(project_id)
-            for original in project_dir.glob("original.*"):
-                original.unlink()
-            for item in staging.iterdir():
-                os.replace(item, project_dir / item.name)
             project["source"] = {"size": size, "sha256": digest}
+            self._stage_source_version(project_id, project, staging)
             project["original_filename"] = Path(original_filename).name
             # Проект пишется один раз за запрос: при If-Match вторая запись
             # увидела бы уже другую ревизию и отказала конфликтом.
@@ -383,13 +385,12 @@ class ProjectLifecycle(ProjectStore):
         temporary = self.root / f".{copy_id}.copying"
         temporary.mkdir()
         try:
-            shutil.copy2(
-                self.root / str(project_id) / "source.sav", temporary / "source.sav"
-            )
-            for original in (self.root / str(project_id)).glob("original.*"):
+            source = self.source_path(project_id, project)
+            shutil.copy2(source, temporary / "source.sav")
+            for original in source.parent.glob("original.*"):
                 shutil.copy2(original, temporary / original.name)
-            if (self.root / str(project_id) / SCHEMA_FILE).is_file():
-                shutil.copy2(self.root / str(project_id) / SCHEMA_FILE, temporary / SCHEMA_FILE)
+            if (source.parent / SCHEMA_FILE).is_file():
+                shutil.copy2(source.parent / SCHEMA_FILE, temporary / SCHEMA_FILE)
             # Результаты кодирования открытых ответов — файлы по ссылкам из
             # конфигурации: без них копия потеряла бы коды.
             for folder in ("coding", "waves"):
@@ -404,6 +405,7 @@ class ProjectLifecycle(ProjectStore):
             created_at = datetime.now(UTC).isoformat()
             copied = json.loads(json.dumps(project))
             copied["id"] = str(copy_id)
+            copied["source"].pop("generation", None)
             copied["name"] = f"Копия — {project['name']}"
             copied["created_at"] = created_at
             copied["configuration"]["revision"] = 1

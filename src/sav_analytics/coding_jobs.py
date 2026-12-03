@@ -57,7 +57,7 @@ def _context(
         raise JobFailure("Кодификатор или проект удалён.") from exc
     variable = codeframe_text_variable(codeframe, project)
     texts = read_project_frame(
-        repository.source_path(project_id), project, [variable], all_waves=True
+        repository.source_path(project_id, project), project, [variable], all_waves=True
     )[variable]
     question = next(
         item for item in project["configuration"]["questions"]

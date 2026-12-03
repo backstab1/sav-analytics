@@ -192,7 +192,7 @@ async function deleteBanner() {
   if (!currentBannerId || !confirm("Удалить этот баннер?")) return;
   const errorBox = document.querySelector("#banner-error");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/banners/${currentBannerId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/banners/${currentBannerId}`, { method: "DELETE" }));
     setBannerFormDirty(false);
     closeBanner();
     renderProject();
@@ -249,11 +249,11 @@ document.querySelector("#banner-form").addEventListener("submit", async event =>
     const url = currentBannerId
       ? `/api/projects/${currentProject.id}/banners/${currentBannerId}`
       : `/api/projects/${currentProject.id}/banners`;
-    currentProject = await api(url, {
+    ProjectState.accept(await api(url, {
       method: currentBannerId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     if (!currentBannerId) {
       currentBannerId = configuredBanners().at(-1)?.id;
     }

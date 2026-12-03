@@ -15,6 +15,7 @@ from sav_analytics.core.reporting.live import (
     _needed_columns,
     build_live_table,
     export_live_table,
+    prepare_live_tables,
 )
 from sav_analytics.core.reporting.models import ReportError
 from sav_analytics.repository import ProjectRepository
@@ -262,6 +263,26 @@ def test_export_gives_the_workbook_of_the_same_layout(tmp_path: Path) -> None:
     assert "СТАТИСТИЧЕСКИЙ АУДИТ ТОПЛАЙНА" in audit
 
 
+def test_export_answered_view_keeps_selected_questions(tmp_path: Path) -> None:
+    source = tmp_path / "significance.sav"
+    project = _significance_project(source)
+    _, blocks = _layout(project)
+    preview = build_live_table(
+        source, project, questions=["OUTCOME"], blocks=blocks, sheet="filter",
+    )
+    workbook, audit = export_live_table(
+        source, project, questions=["OUTCOME"], blocks=blocks, valid_view=True,
+    )
+    cells = _numeric_cells(workbook, sheet_index=2)
+    assert preview["questions"][0]["code"] == "OUTCOME"
+    for row in preview["questions"][0]["rows"]:
+        for index, cell in enumerate(row["cells"], start=2):
+            if cell["value"] is not None:
+                ref = f"{_column_letter(index)}{row['sheet_row']}"
+                assert cells[ref] == pytest.approx(cell["value"]), ref
+    assert "topline_filter" in audit
+
+
 def test_export_endpoint_returns_a_named_workbook(tmp_path: Path) -> None:
     repository = ProjectRepository(tmp_path / "projects", max_upload_bytes=10_000_000)
     app.dependency_overrides[get_repository] = lambda: repository
@@ -500,3 +521,90 @@ def test_answered_view_keeps_complete_questions_and_shows_each_column_base(tmp_p
         base = next(row for row in question["rows"] if row["label"] == "Валидная база, N")
         assert [cell["value"] for cell in base["cells"]] == expected[question["code"]]
     assert project["configuration"]["questions"] == inspection["questions"]
+
+
+def test_batch_prepares_shared_data_once_and_preserves_section_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sav_analytics.core.reporting import data
+    from sav_analytics.core.sav_reader import inspect_sav
+
+    source = tmp_path / "shared.sav"
+    write_fixture(source)
+    inspection = inspect_sav(source).to_dict()
+    project = {
+        "name": "Shared",
+        "inspection": inspection,
+        "configuration": {"questions": inspection["questions"]},
+    }
+    sections = [["Q3", "Q2"], ["Q2", "Q1"]]
+    expected = [build_live_table(source, project, questions=codes) for codes in sections]
+    read_frame = data.read_project_frame
+    loaded = []
+
+    def read(*args, **kwargs):
+        loaded.append(args[2])
+        return read_frame(*args, **kwargs)
+
+    monkeypatch.setattr(data, "read_project_frame", read)
+    batch = prepare_live_tables(
+        source, project, question_sets=sections, banner_id=None, filter_id=None,
+    )
+    assert [batch.render(codes) for codes in sections] == expected
+    assert len(loaded) == 1
+    assert set(loaded[0]) == {"Q1", "Q2", "Q3_1", "Q3_2"}
+
+
+def test_weighted_numeric_mean_uses_only_valid_filtered_answers(tmp_path: Path) -> None:
+    import pandas as pd
+    import pyreadstat
+
+    from sav_analytics.core.autoreport import numbers_for_model, table_numbers
+    from sav_analytics.core.sav_reader import inspect_sav
+
+    source = tmp_path / "weights.sav"
+    pyreadstat.write_sav(pd.DataFrame({
+        "Q": [10.0, 20.0, float("nan"), 80.0, 40.0],
+        "CUT": [1, 1, 1, 2, 2],
+        "WGT": [1.0, 3.0, 2.0, 4.0, 5.0],
+    }), source)
+    inspection = inspect_sav(source).to_dict()
+    next(q for q in inspection["questions"] if q["code"] == "Q")["question_type"] = "numeric"
+    filter_id = "filtered"
+    project = {
+        "name": "Weighted",
+        "inspection": inspection,
+        "configuration": {
+            "questions": inspection["questions"],
+            "report_settings": {"weight_variable": "WGT"},
+            "filters": [{"id": filter_id, "name": "Включённые", "rule": {
+                "operator": "and", "items": [
+                    {
+                        "kind": "condition",
+                        "source": {"kind": "question", "ref": "CUT"},
+                        "operator": "eq",
+                        "values": [1],
+                    },
+                ],
+            }}],
+        },
+    }
+    live = build_live_table(source, project, questions=["Q"], filter_id=filter_id)
+    mean = next(row for row in live["questions"][0]["rows"] if row["label"] == "Среднее")
+    cell = mean["cells"][0]
+    assert live["columns"][0]["base"] == 3
+    assert cell["base"] == 2
+    assert cell["denominator"] == pytest.approx((1 + 3) / 3)
+    assert cell["value"] == pytest.approx((10 + 3 * 20) / 4)
+    assert "Валидная база показателя, N = 2." in cell["protocol"]
+
+    book, _ = export_live_table(source, project, questions=["Q"], filter_id=filter_id)
+    assert _numeric_cells(book)[f"B{mean['sheet_row']}"] == pytest.approx(cell["value"])
+    with ZipFile(BytesIO(book)) as archive:
+        comment = archive.read("xl/comments1.xml").decode()
+    assert "Валидная база показателя, N = 2." in comment
+
+    payload = numbers_for_model(table_numbers(live))[0]
+    model_mean = next(row for row in payload["rows"] if row["label"] == "Среднее")
+    assert model_mean["bases"] == [2]
+    assert model_mean["weight_sums"] == pytest.approx([4 / 3])

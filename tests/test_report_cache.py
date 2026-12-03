@@ -5,6 +5,7 @@ from uuid import UUID
 
 import pytest
 
+from sav_analytics import report_versions
 from sav_analytics.core.report import ToplineArtifacts
 from sav_analytics.report_cache import (
     PreparedReport,
@@ -78,6 +79,27 @@ def _prepared_project(
 
     monkeypatch.setattr("sav_analytics.report_cache.build_topline_artifacts", build_artifacts)
     return repository, UUID(project["id"]), project, calls
+
+
+def test_retry_recovers_the_version_after_files_were_committed(tmp_path: Path, monkeypatch) -> None:
+    repository, project_id, project, calls = _prepared_project(tmp_path, monkeypatch)
+
+    def interrupted(*args, **kwargs):
+        raise RuntimeError("interrupted during version recording")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_versions, "record", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            prepare_report(repository, project_id, project)
+
+    repository.rename(project_id, "New name after publication")
+    prepared = prepare_report(repository, project_id, project)
+    version = report_versions.get(repository.engine, str(project_id), prepared.artifact_id)
+    assert prepared.cached
+    assert calls == [1]
+    assert version is not None
+    assert version["configuration_revision"] == project["configuration"]["revision"]
+    assert version["source_sha256"] == project["source"]["dataset_sha256"]
 
 
 def test_cache_rebuilds_when_the_manifest_is_unreadable(tmp_path: Path, monkeypatch) -> None:

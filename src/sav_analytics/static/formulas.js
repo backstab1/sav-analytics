@@ -132,11 +132,11 @@ document.querySelector("#formula-form").addEventListener("submit", async event =
     const url = currentFormulaId
       ? `/api/projects/${currentProject.id}/formulas/${currentFormulaId}`
       : `/api/projects/${currentProject.id}/formulas`;
-    currentProject = await api(url, {
+    ProjectState.accept(await api(url, {
       method: currentFormulaId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     const saved = configuredFormulas().find(item => item.name === payload.name);
     markInspectorClean(formulaEditor);
     renderProject();
@@ -153,7 +153,7 @@ document.querySelector("#delete-formula").addEventListener("click", async () => 
   if (!currentFormulaId || !confirm("Удалить формулу? Её вопрос исчезнет из структуры и отчёта.")) return;
   const formulaError = document.querySelector("#formula-error");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/formulas/${currentFormulaId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/formulas/${currentFormulaId}`, { method: "DELETE" }));
     markInspectorClean(formulaEditor);
     formulaEditor.hidden = true;
     currentFormulaId = null;

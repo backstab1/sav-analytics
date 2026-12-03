@@ -148,6 +148,21 @@ def test_dead_worker_lease_is_recovered(queue: JobQueue) -> None:
     assert queue.get(job["id"])["error_code"] == "WORKER_LOST"
 
 
+def test_expired_attempt_cannot_publish_after_same_worker_reclaims(queue: JobQueue) -> None:
+    job = queue.enqueue("test.echo", {"value": 1}, max_attempts=2)
+    assert queue.claim("same-worker", lease_seconds=30) is not None
+    _age(queue, job["id"], lease_until=utcnow() - timedelta(seconds=1))
+    assert queue.recover()["requeued"] == 1
+    _age(queue, job["id"], run_after=None)
+    assert queue.claim("same-worker", lease_seconds=30) is not None
+    with queue.publication(job["id"], "same-worker", 1) as verdict:
+        assert verdict == "lost"
+    assert not queue.complete(job["id"], "same-worker", {}, attempt=1)
+    with queue.publication(job["id"], "same-worker", 2) as verdict:
+        assert verdict == "continue"
+    assert queue.complete(job["id"], "same-worker", {}, attempt=2)
+
+
 def test_timeout_fails_job_even_with_heartbeat(queue: JobQueue) -> None:
     job = queue.enqueue("test.echo", {"value": 1}, timeout_seconds=60)
     assert queue.claim("w", lease_seconds=30) is not None

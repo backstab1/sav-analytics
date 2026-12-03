@@ -47,7 +47,7 @@ def _texts(repository: ProjectRepository, project_id: UUID, codeframe_id: UUID):
     project = repository.get(project_id)
     codeframe = repository._find_codeframe(project, codeframe_id)
     variable = codeframe_text_variable(codeframe, project)
-    frame = read_project_frame(repository.source_path(project_id), project, [variable])
+    frame = read_project_frame(repository.source_path(project_id, project), project, [variable])
     return frame[variable], codeframe, repository.coding(project_id, codeframe)
 
 
@@ -74,7 +74,7 @@ def candidates(
     if not questions:
         return {"questions": []}
     columns = [item["source_variables"][0] for item in questions]
-    frame = read_project_frame(repository.source_path(project_id), project, columns)
+    frame = read_project_frame(repository.source_path(project_id, project), project, columns)
     framed = {item["question_code"] for item in project["configuration"].get("codeframes", [])}
     result = [
         {

@@ -161,7 +161,7 @@ async function persistQuestionOrder(codes) {
       body: JSON.stringify({ codes }),
     });
     if (currentProject?.id !== projectId) return;
-    currentProject = updated;
+    ProjectState.accept(updated);
     renderProject();
     showToast("Порядок вопросов обновлён");
   } catch (error) {

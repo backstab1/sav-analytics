@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
+
+from sqlalchemy.engine import Connection
 
 from ..core import autoreport
 from ..core.configuration_integrity import (
@@ -103,7 +105,9 @@ class ReportSetup(ProjectStore):
         return project
 
     @contextmanager
-    def edit_autoreport(self, project_id: UUID) -> Iterator[tuple[dict, dict]]:
+    def edit_autoreport(
+        self, project_id: UUID, *, before_save: Callable[[Connection], None] | None = None,
+    ) -> Iterator[tuple[dict, dict]]:
         """Согласовать чтение и запись брифа, плана и отчёта между процессами."""
         directory = self.root / str(project_id)
         with self.metadata.writing(str(project_id)) as write:
@@ -112,10 +116,13 @@ class ReportSetup(ProjectStore):
                 raise ProjectNotFoundError(str(project_id))
             state = autoreport.load(directory)
             yield project, state
+            if before_save is not None:
+                before_save(write.connection)
             autoreport.save(directory, state)
 
     def apply_autoreport_setup(
-        self, project_id: UUID, banner_codes: list[str], weight: str | None
+        self, project_id: UUID, banner_codes: list[str], weight: str | None,
+        *, project: dict | None = None,
     ) -> tuple[dict, str | None]:
         """План автоотчёта в проекте — одной ревизией (решение 034).
 
@@ -124,7 +131,7 @@ class ReportSetup(ProjectStore):
         весом отчёта. Это обычные настройки: их видно и можно поправить в
         «Отчётах». Возвращает проект и id баннера (None без разреза).
         """
-        project = self.get(project_id)
+        project = self.get(project_id) if project is None else project
         configuration = project["configuration"]
         banners = configuration["banners"]
         existing = next((item for item in banners if item.get("autoreport")), None)

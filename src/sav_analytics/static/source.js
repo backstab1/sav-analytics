@@ -90,7 +90,7 @@ document.querySelector("#wave-apply").addEventListener("click", async () => {
       method: "PUT",
       body: form,
     });
-    currentProject = result.project;
+    ProjectState.accept(result.project);
     waveFile = null;
     closeSheet();
     renderProject();

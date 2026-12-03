@@ -274,7 +274,7 @@ async function deleteFilter() {
   if (!currentFilterId || !confirm("Удалить это правило?")) return;
   const errorBox = document.querySelector("#filter-error");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/filters/${currentFilterId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/filters/${currentFilterId}`, { method: "DELETE" }));
     closeFilter();
     renderProject();
     showToast("Правило удалено");
@@ -294,11 +294,11 @@ async function copyFilter() {
       rule: collectFilterRule(),
     };
     setBusy(button, true, "Копируем…");
-    currentProject = await api(`/api/projects/${currentProject.id}/filters`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/filters`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     currentFilterId = configuredFilters().at(-1)?.id;
     markInspectorClean(filterEditor);
     renderProject();
@@ -402,11 +402,11 @@ document.querySelector("#filter-form").addEventListener("submit", async event =>
     const url = currentFilterId
       ? `/api/projects/${currentProject.id}/filters/${currentFilterId}`
       : `/api/projects/${currentProject.id}/filters`;
-    currentProject = await api(url, {
+    ProjectState.accept(await api(url, {
       method: currentFilterId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     if (!currentFilterId) {
       currentFilterId = configuredFilters().find(item => item.name === payload.name)?.id;
     }

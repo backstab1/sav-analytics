@@ -12,6 +12,7 @@ import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 from xml.etree import ElementTree
 
 import pytest
@@ -20,8 +21,10 @@ from fastapi.testclient import TestClient
 from sav_analytics.api import app, get_repository
 from sav_analytics.api_dependencies import get_long_chat_model
 from sav_analytics.assistant.models import ModelError, ModelReply, ToolCall, ToolSpec
-from sav_analytics.autoreport_jobs import build_live_table
+from sav_analytics.autoreport_jobs import prepare_live_tables
 from sav_analytics.core import autoreport
+from sav_analytics.jobs import dispatch
+from sav_analytics.jobs.runtime import run_job
 from sav_analytics.repository import ProjectRepository
 from tests.test_live_table import _numeric_cells
 from tests.test_sav_reader import write_fixture
@@ -51,12 +54,14 @@ class TextModel:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Iterator[dict]:
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict]:
     repository = ProjectRepository(tmp_path / "projects", max_upload_bytes=10_000_000)
     model = TextModel()
     context: dict = {"repository": repository, "model": model}
     app.dependency_overrides[get_repository] = lambda: repository
     app.dependency_overrides[get_long_chat_model] = lambda: context["model"]
+    monkeypatch.setattr("sav_analytics.autoreport_jobs.get_long_chat_model",
+                        lambda _settings: context["model"])
     source = tmp_path / "fixture.sav"
     write_fixture(source)
     try:
@@ -114,6 +119,26 @@ def _build(context: dict, overwrite: list[str] | None = None) -> dict:
     return context["client"].get(context["base"]).json()
 
 
+def test_autoreport_can_be_claimed_by_a_separate_runner(project, monkeypatch) -> None:
+    _plan(project)
+    monkeypatch.setattr(dispatch, "submit", lambda *_args: None)
+    response = project["client"].post(f"{project['base']}/build", json={"overwrite": []})
+    assert response.status_code == 200
+    job_id = response.json()["job_id"]
+    repository = project["repository"]
+    worker_repository = ProjectRepository(
+        repository.root, repository.max_upload_bytes, repository.database_url,
+    )
+    queue = dispatch.queue_for(worker_repository)
+    job = queue.claim("fresh-worker", lease_seconds=60, job_id=job_id)
+    assert job is not None
+    assert job["runner"] == "worker"
+    assert run_job(queue, worker_repository, job, "fresh-worker") == "complete"
+    state = autoreport.load(worker_repository.project_dir(UUID(project["project_id"])))
+    assert state["report"]["job_id"] == job_id
+    assert state["report"]["sections"]
+
+
 def test_plan_is_checked_against_the_project(project) -> None:
     done = _plan(project)
     assert done["result"]["sections"] == 1
@@ -167,6 +192,11 @@ def test_build_uses_core_numbers_and_flags_invented_ones(project) -> None:
     # Q2: 10, 9, 7 и пропуск — по 25% от всех четверых.
     ten = next(row for row in table["rows"] if row["label"].startswith("10"))
     assert ten["cells"][0]["value"] == 25
+    mean = next(row for row in table["rows"] if row["label"] == "Среднее")
+    assert mean["cells"][0]["value"] == 8.7
+    assert mean["cells"][0]["base"] == 3
+    model_rows = autoreport.numbers_for_model([table])[0]["rows"]
+    assert next(row for row in model_rows if row["label"] == "Среднее")["bases"] == [3, 2, 1]
     assert section["warnings"] == ["99%"]
     assert report["summary"]["warnings"] == ["77%"]
     assert "Сравнения значимости не настроены" in report["method"]
@@ -259,10 +289,10 @@ def test_retry_reuses_calculation_after_provider_failure(project, monkeypatch) -
     calculations = []
 
     def calculate(*args, **kwargs):
-        calculations.append(kwargs["questions"])
-        return build_live_table(*args, **kwargs)
+        calculations.append(kwargs["question_sets"])
+        return prepare_live_tables(*args, **kwargs)
 
-    monkeypatch.setattr("sav_analytics.autoreport_jobs.build_live_table", calculate)
+    monkeypatch.setattr("sav_analytics.autoreport_jobs.prepare_live_tables", calculate)
     complete = project["model"].complete
 
     def fail_once(*args):
@@ -274,17 +304,17 @@ def test_retry_reuses_calculation_after_provider_failure(project, monkeypatch) -
     started = client.post(f"{base}/build", json={}).json()
     failed = _wait(project, started["job_id"])
     assert failed["error_code"] == "AI_PROVIDER_ERROR", failed
-    assert calculations == [["Q2", "Q3"]]
+    assert calculations == [[["Q2", "Q3"]]]
     assert client.get(base).json()["report"] is None
     assert "calculation" not in client.get(base).json()
 
     report = _build(project)["report"]
-    assert calculations == [["Q2", "Q3"]]
+    assert calculations == [[["Q2", "Q3"]]]
     assert report["sections"][0]["cards"][0]["table"]["columns"][0]["base"] == 4
 
     client.put(f"{project['project_base']}/report-settings", json={"percent_decimals": 1})
     _build(project)
-    assert calculations == [["Q2", "Q3"], ["Q2", "Q3"]]
+    assert calculations == [[["Q2", "Q3"]], [["Q2", "Q3"]]]
 
 
 def test_waiting_build_preserves_edits_and_docx_uses_original_brief(project) -> None:
@@ -344,7 +374,7 @@ def test_docx_is_a_valid_document_with_editable_charts(project) -> None:
     assert "Сравнения значимости не настроены" in document
     mean = next(row for row in ElementTree.fromstring(document).iter()
                 if row.tag.endswith("}tr") and "Среднее" in "".join(row.itertext()))
-    assert "8.7" in list(mean.itertext())
+    assert "8.7 (n=3)" in list(mean.itertext())
     assert "8.7%" not in list(mean.itertext())
     chart = archive.read("word/charts/chart1.xml").decode("utf-8")
     assert "<c:v>25</c:v>" in chart

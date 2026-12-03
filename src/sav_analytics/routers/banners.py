@@ -115,7 +115,7 @@ def banner_source_categories(
     try:
         project = repository.get(project_id)
         return source_category_options(
-            repository.source_path(project_id), source.model_dump(mode="json"), project
+            repository.source_path(project_id, project), source.model_dump(mode="json"), project
         )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
@@ -132,7 +132,9 @@ def preview_banner(
     try:
         project, banner = repository.banner(project_id, banner_id)
         validate_banner(banner, project)
-        return calculate_banner_preview(repository.source_path(project_id), banner, project)
+        return calculate_banner_preview(
+            repository.source_path(project_id, project), banner, project,
+        )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или баннер не найдены.") from exc
     except BannerError as exc:

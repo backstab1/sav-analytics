@@ -47,7 +47,7 @@ def test_background_report_job_exposes_progress(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr("sav_analytics.report_jobs.get_cached_report", lambda *_: None)
 
-    def prepare(_repository, _project_id, _project, progress_callback):
+    def prepare(_repository, _project_id, _project, progress_callback, publication):
         progress_callback(1, 2, "Расчёт")
         progress_callback(2, 2, "Запись")
         return PreparedReport(

@@ -151,7 +151,7 @@ document.querySelector("#question-members").addEventListener("click", async even
   if (!confirm(`Разобрать ${code} на ${plural(count, "отдельный вопрос", "отдельных вопроса", "отдельных вопросов")}? Настройки группы — NET, набор вывода, база — не перейдут.`)) return;
   button.disabled = true;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questions/${encodeURIComponent(code)}/ungroup`, { method: "POST" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/${encodeURIComponent(code)}/ungroup`, { method: "POST" }));
     closeQuestionEditor();
     renderProject();
     showToast(`${code} разгруппирован`);
@@ -261,7 +261,7 @@ document.querySelector("#not-applicable-form").addEventListener("submit", async 
   }
   setBusy(button, true, "Помечаем…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questions/not-applicable`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/not-applicable`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -271,7 +271,7 @@ document.querySelector("#not-applicable-form").addEventListener("submit", async 
         // здесь и есть подтверждение с базой перед глазами.
         confirm_substantive: true,
       }),
-    });
+    }));
     renderProject();
     showToast("Коды помечены");
     closeSheet();

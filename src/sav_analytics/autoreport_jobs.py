@@ -2,19 +2,45 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from .ai_jobs import JobFailure, Progress
+from .api_dependencies import get_long_chat_model, get_settings
 from .assistant.autoreport import request_plan, request_texts
 from .assistant.models import ChatModel, ModelError
 from .configuration_revision import ConfigurationConflictError
 from .core import autoreport
-from .core.reporting.live import build_live_table
+from .core.reporting.live import prepare_live_tables
 from .core.reporting.models import ReportError
 from .core.weight_validation import WeightNotUsableError, ensure_project_weight_usable
+from .jobs.runtime import JobContext, register
 from .repository import InvalidUploadError, ProjectNotFoundError, ProjectRepository
+from .source_files import dataset_sha256
+
+
+def build_inputs(project: dict, state: dict, overwrite: list[str]) -> dict[str, Any]:
+    encoded = json.dumps(autoreport.report_inputs(state), sort_keys=True).encode("utf-8")
+    return {
+        "inputs_sha256": hashlib.sha256(encoded).hexdigest(),
+        "source_sha256": dataset_sha256(project),
+        "overwrite": overwrite,
+    }
+
+
+@register("ai.autoreport_build")
+def _build_job(context: JobContext) -> dict[str, Any]:
+    project_id = UUID(context.project_id or "")
+    model = get_long_chat_model(get_settings())
+    if model is None:
+        raise JobFailure("Провайдер ИИ не настроен.", "AI_NOT_CONFIGURED")
+    return run_build(
+        context.repository, project_id, model, context.payload["overwrite"], context.progress,
+        job=context,
+    )
 
 
 def _check_inputs(current: dict, original: dict) -> None:
@@ -87,17 +113,27 @@ def run_build(
     model: ChatModel,
     overwrite: list[str],
     progress: Progress,
+    *,
+    job: JobContext | None = None,
 ) -> dict[str, Any]:
     """Применить план к проекту, посчитать разделы ядром и написать текст."""
     directory = repository.root / str(project_id)
     state = autoreport.load(directory)
+    if job is not None and (state.get("report") or {}).get("job_id") == job.job["id"]:
+        return _build_result(state["report"])
     plan = state.get("plan")
     if not plan or not plan.get("sections"):
         raise JobFailure("Сначала составьте план отчёта.")
     total_steps = len(plan["sections"]) + 3
     progress(0, total_steps, "Настраиваем разрез и вес")
     project = _project(repository, project_id)
-    source = repository.source_path(project_id)
+    if not (project.get("ai") or {}).get("enabled", True):
+        raise JobFailure("ИИ для этого проекта выключен.", "AI_DISABLED")
+    if job is not None and build_inputs(project, state, overwrite) != job.payload:
+        raise JobFailure(
+            "Бриф, план или массив изменились. Запустите сборку заново.", "AUTOREPORT_CONFLICT",
+        )
+    source = repository.source_path(project_id, project)
     if plan.get("weight"):
         try:
             ensure_project_weight_usable(source, plan["weight"], project)
@@ -105,7 +141,7 @@ def run_build(
             raise JobFailure(f"Вес {plan['weight']} не годится: {exc}") from exc
     try:
         project, banner_id = repository.apply_autoreport_setup(
-            project_id, plan["banner"], plan.get("weight")
+            project_id, plan["banner"], plan.get("weight"), project=project,
         )
     except ConfigurationConflictError as exc:
         raise JobFailure(str(exc), "AUTOREPORT_CONFLICT") from exc
@@ -113,19 +149,23 @@ def run_build(
         raise JobFailure(f"План не применился к проекту: {exc}") from exc
 
     revision = project["configuration"]["revision"]
+    source = repository.source_path(project_id, project)
     configuration_key = {
         "version": autoreport.CALCULATION_VERSION,
         "revision": revision,
-        "source_sha256": project["source"]["sha256"],
+        "source_sha256": dataset_sha256(project),
         "plan": plan,
     }
     checkpoint = state.get("calculation") or {}
+    guard = job.check_publication if job is not None else None
     if checkpoint.get("key") == configuration_key:
         tables = checkpoint["tables"]
         method = checkpoint["method"]
     else:
         tables, method = _calculate(source, project, plan, banner_id, progress, total_steps)
-        with repository.edit_autoreport(project_id) as (current_project, current):
+        with repository.edit_autoreport(project_id, before_save=guard) as (
+            current_project, current,
+        ):
             _check_inputs(current, state)
             _check_revision(current_project, revision)
             current["calculation"] = {"key": configuration_key, "tables": tables, "method": method}
@@ -148,7 +188,7 @@ def run_build(
         raise JobFailure(f"Модель не ответила: {exc}", "AI_PROVIDER_ERROR") from exc
 
     progress(total_steps - 1, total_steps, "Собираем отчёт")
-    with repository.edit_autoreport(project_id) as (current_project, current):
+    with repository.edit_autoreport(project_id, before_save=guard) as (current_project, current):
         _check_inputs(current, state)
         _check_revision(current_project, revision)
         if current.get("report") != state.get("report"):
@@ -161,9 +201,16 @@ def run_build(
         )
         report["inputs"] = autoreport.report_inputs(state)
         report["source_sha256"] = configuration_key["source_sha256"]
+        if job is not None:
+            report["job_id"] = job.job["id"]
         current["report"] = report
+
+    return _build_result(report)
+
+
+def _build_result(report: dict[str, Any]) -> dict[str, Any]:
     warnings = sum(len(section["warnings"]) for section in report["sections"])
-    return {"sections": len(plan["sections"]), "unverified_numbers": warnings}
+    return {"sections": len(report["sections"]), "unverified_numbers": warnings}
 
 
 def _calculate(
@@ -176,13 +223,18 @@ def _calculate(
 ) -> tuple[dict[str, list[dict[str, Any]]], str]:
     tables: dict[str, list[dict[str, Any]]] = {}
     first_live = None
+    try:
+        batch = prepare_live_tables(
+            source, project,
+            question_sets=[section["questions"] for section in plan["sections"]],
+            banner_id=banner_id, filter_id=project["configuration"].get("report_filter_id"),
+        )
+    except ReportError as exc:
+        raise JobFailure(f"Не удалось подготовить данные отчёта: {exc}") from exc
     for index, section in enumerate(plan["sections"], start=1):
         progress(index, total_steps, f"Считаем раздел «{section['title']}»")
         try:
-            live = build_live_table(
-                source, project, questions=section["questions"], banner_id=banner_id,
-                filter_id=project["configuration"].get("report_filter_id"),
-            )
+            live = batch.render(section["questions"])
         except ReportError as exc:
             raise JobFailure(f"Раздел «{section['title']}» не посчитался: {exc}") from exc
         first_live = first_live or live

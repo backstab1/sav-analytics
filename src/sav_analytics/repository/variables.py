@@ -425,7 +425,7 @@ class DerivedVariables(ProjectStore):
             return
         text_variable = codeframe_text_variable(codeframe, project)
         texts = read_project_frame(
-            self.source_path(project_id), project, [text_variable], all_waves=True
+            self.source_path(project_id, project), project, [text_variable], all_waves=True
         )[
             text_variable
         ]
@@ -652,7 +652,7 @@ class DerivedVariables(ProjectStore):
     def _formula_counts(self, project_id: UUID, project: dict, record: dict) -> dict[str, int]:
         try:
             validate_formula(record, project, formula_id=record["id"])
-            return formula_statistics(self.source_path(project_id), record, project)
+            return formula_statistics(self.source_path(project_id, project), record, project)
         except FormulaError as exc:
             raise InvalidUploadError(str(exc)) from exc
 
