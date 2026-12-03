@@ -38,7 +38,7 @@ def ready_weight_diagnostics(
 
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     if own_wave:
@@ -59,7 +59,7 @@ def compare_weights(
     """
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     configuration = project["configuration"]
@@ -180,7 +180,7 @@ def create_calculated_weight(
     payload = definition.model_dump(mode="json")
     try:
         project = repository.get(project_id)
-        calculate_raking_preview(repository.source_path(project_id), payload, project)
+        calculate_raking_preview(repository.source_path(project_id, project), payload, project)
         return repository.create_calculated_weight(project_id, payload)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
@@ -198,7 +198,7 @@ def update_calculated_weight(
     payload = definition.model_dump(mode="json")
     try:
         project = repository.get(project_id)
-        calculate_raking_preview(repository.source_path(project_id), payload, project)
+        calculate_raking_preview(repository.source_path(project_id, project), payload, project)
         return repository.update_calculated_weight(project_id, weight_id, payload)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или вес не найдены.") from exc
@@ -228,7 +228,9 @@ def preview_calculated_weight(
 ) -> dict:
     try:
         project, definition = repository.calculated_weight(project_id, weight_id)
-        return calculate_raking_preview(repository.source_path(project_id), definition, project)
+        return calculate_raking_preview(
+            repository.source_path(project_id, project), definition, project,
+        )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или вес не найдены.") from exc
     except (WeightingError, KeyError) as exc:
@@ -243,7 +245,9 @@ def download_calculated_weight(
 ) -> StreamingResponse:
     try:
         project, definition = repository.calculated_weight(project_id, weight_id)
-        content = build_raking_export(repository.source_path(project_id), definition, project)
+        content = build_raking_export(
+            repository.source_path(project_id, project), definition, project,
+        )
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект или вес не найдены.") from exc
     except (WeightingError, KeyError) as exc:

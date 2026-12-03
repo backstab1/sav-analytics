@@ -134,11 +134,11 @@ async function assignReportWeight(value) {
       : [],
   });
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/report-settings`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/report-settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     renderProject();
     showToast(value ? "Вес применён к отчёту" : "Отчёт считается без веса");
   } catch (error) {

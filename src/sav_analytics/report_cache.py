@@ -5,19 +5,23 @@ import json
 import re
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID
 
 from . import report_versions
-from .atomic_file import replace_file
+from .actor import current_actor_id
+from .atomic_file import read_text, replace_file
 from .core.report import build_topline_artifacts
 from .core.report_books import active_book_name
 from .repository import ProjectRepository
+from .source_files import dataset_sha256
 
-REPORT_CACHE_VERSION = 9
+REPORT_CACHE_VERSION = 11
 
 #: Части конфигурации, от которых книга не зависит. Ревизия и время правки
 #: меняются при любой правке проекта, а остальное — настройки других книг,
@@ -69,6 +73,8 @@ def prepare_report(
     project_id: UUID,
     project: dict[str, Any],
     progress_callback: Callable[[int, int, str], None] | None = None,
+    *,
+    publication: Callable[[], AbstractContextManager[None]] = nullcontext,
 ) -> PreparedReport:
     cache_key = report_cache_key(project)
     lock_key = f"{repository.root.resolve()}::{project_id}::{cache_key}"
@@ -85,17 +91,18 @@ def prepare_report(
         topline_path = artifact_dir / "topline.xlsx"
         statistics_path = artifact_dir / "statistics.txt"
         manifest_path = artifact_dir / "manifest.json"
-        topline_temporary = artifact_dir / ".topline.xlsx.tmp"
-        statistics_temporary = artifact_dir / ".statistics.txt.tmp"
-        manifest_temporary = artifact_dir / ".manifest.json.tmp"
         presentation_path = artifact_dir / PRESENTATION
-        presentation_temporary = artifact_dir / f".{PRESENTATION}.tmp"
         revision = _configuration_revision(project)
 
-        try:
+        with TemporaryDirectory(prefix=".build-", dir=artifact_dir) as directory:
+            staging = Path(directory)
+            topline_temporary = staging / "topline.xlsx"
+            statistics_temporary = staging / "statistics.txt"
+            presentation_temporary = staging / PRESENTATION
+            manifest_temporary = staging / "manifest.json"
             with statistics_temporary.open("w", encoding="utf-8", newline="\n") as stream:
                 artifacts = build_topline_artifacts(
-                    repository.source_path(project_id),
+                    repository.source_path(project_id, project),
                     project,
                     statistics_stream=stream,
                     progress_callback=progress_callback,
@@ -113,37 +120,33 @@ def prepare_report(
                 "cache_key": cache_key,
                 "cache_version": REPORT_CACHE_VERSION,
                 "configuration_revision": revision,
-                "source_sha256": project.get("source", {}).get("sha256"),
+                "source_sha256": dataset_sha256(project),
+                "original_sha256": (project.get("source") or {}).get("sha256"),
+                "dataset_generation": (project.get("source") or {}).get("generation"),
                 # Время и сводка нужны истории запусков: без них список сборок
                 # — это только хэши, по которым не понять, что в какой книге.
                 "created_at": _now(),
                 "summary": _run_summary(project),
                 "files": files,
+                "version_record": {
+                    "configuration": project["configuration"],
+                    "created_by": current_actor_id(),
+                    "environment": report_versions.environment(),
+                },
             }
             manifest_temporary.write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            replace_file(topline_temporary, topline_path)
-            replace_file(statistics_temporary, statistics_path)
-            if artifacts.pptx is not None:
-                replace_file(presentation_temporary, presentation_path)
-            # The manifest is the commit marker and is always installed last.
-            replace_file(manifest_temporary, manifest_path)
-        finally:
-            topline_temporary.unlink(missing_ok=True)
-            statistics_temporary.unlink(missing_ok=True)
-            manifest_temporary.unlink(missing_ok=True)
-            presentation_temporary.unlink(missing_ok=True)
+            with publication():
+                replace_file(topline_temporary, topline_path)
+                replace_file(statistics_temporary, statistics_path)
+                if artifacts.pptx is not None:
+                    replace_file(presentation_temporary, presentation_path)
+                # The manifest commits the files and carries metadata for recovery.
+                replace_file(manifest_temporary, manifest_path)
 
-        report_versions.record(
-            repository.engine,
-            project_id=str(project_id),
-            artifact_id=cache_key,
-            kind="report",
-            project=project,
-            files=manifest["files"],
-        )
+        _ensure_report_version(repository, project_id, manifest)
         return PreparedReport(
             topline_path=topline_path,
             statistics_path=statistics_path,
@@ -200,7 +203,7 @@ def list_report_runs(
         if prepared is None:
             continue
         manifest_path = directory / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(read_text(manifest_path))
         # Сборки до появления истории времени не записывали; время файла
         # манифеста — момент, когда сборка была закончена.
         created_at = manifest.get("created_at") or datetime.fromtimestamp(
@@ -252,7 +255,7 @@ def report_cache_key(project: dict[str, Any]) -> str:
     configuration = project["configuration"]
     payload = {
         "version": REPORT_CACHE_VERSION,
-        "source_sha256": project.get("source", {}).get("sha256"),
+        "source_sha256": dataset_sha256(project),
         "book": active_book_name(configuration),
         "configuration": {
             key: value for key, value in configuration.items() if key not in _OUTSIDE_THE_BOOK
@@ -279,7 +282,7 @@ def _cached_report(
     if not topline_path.is_file() or not statistics_path.is_file() or not manifest_path.is_file():
         return None
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(read_text(manifest_path))
         revision = int(manifest["configuration_revision"])
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None
@@ -287,6 +290,7 @@ def _cached_report(
         return None
     if not _files_match_manifest(artifact_dir, manifest):
         return None
+    _ensure_report_version(repository, project_id, manifest)
     return PreparedReport(
         topline_path=topline_path,
         statistics_path=statistics_path,
@@ -299,6 +303,30 @@ def _cached_report(
         presentation_path=artifact_dir / PRESENTATION
         if PRESENTATION in (manifest.get("files") or {})
         else None,
+    )
+
+
+def _ensure_report_version(
+    repository: ProjectRepository, project_id: UUID, manifest: dict[str, Any],
+) -> None:
+    record = manifest.get("version_record")
+    if record is None:
+        return
+    identifier = str(project_id)
+    artifact_id = manifest["artifact_id"]
+    if report_versions.get(repository.engine, identifier, artifact_id) is not None:
+        return
+    report_versions.record(
+        repository.engine,
+        project_id=identifier,
+        artifact_id=artifact_id,
+        kind="report",
+        project={
+            "configuration": record["configuration"],
+            "source": {"dataset_sha256": manifest["source_sha256"]},
+        },
+        files=manifest["files"],
+        provenance={**record, "created_at": manifest["created_at"]},
     )
 
 
@@ -415,7 +443,7 @@ def store_table_export(
         "kind": "table",
         "created_at": _now(),
         "configuration_revision": int(project["configuration"]["revision"]),
-        "source_sha256": project.get("source", {}).get("sha256"),
+        "source_sha256": dataset_sha256(project),
         "summary": summary,
         "files": {"table.xlsx": {"size": len(content), "sha256": digest}},
     }

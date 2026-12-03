@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .. import project_history
 from ..configuration_revision import (
@@ -24,6 +25,7 @@ from ..core.review import CONFIRMED_RECOGNITIONS
 from ..core.sav_reader import inspect_sav
 from ..db import get_engine, sqlite_url
 from ..project_models import CONFIGURATION_SCHEMA_VERSION, validate_stored_project
+from ..source_files import file_sha256, legacy_dataset_sha256, source_directory
 from .metadata import ProjectMetadata, RevisionMismatchError
 
 STRUCTURE_VERSION = 6
@@ -107,6 +109,13 @@ class ProjectStore:
         self._ensure_configuration(project)
         if original is not None:
             project = self._migrate_configuration(project_id, project, original, stored_schema)
+        if not project["source"].get("dataset_sha256"):
+            path = self.source_path(project_id, project)
+            if path.is_file():
+                stat = path.stat()
+                project["source"]["dataset_sha256"] = legacy_dataset_sha256(
+                    path, stat.st_size, stat.st_mtime_ns,
+                )
         if project["configuration"].get("structure_version", 0) < STRUCTURE_VERSION:
             project = self._refresh_structure_data(project_id, project, history="reset")
         validate_stored_project(project)
@@ -177,7 +186,7 @@ class ProjectStore:
 
     def _merged_structure(self, project_id: UUID, project: dict) -> dict:
         """То же слияние без записи: чтобы за запрос проект писался один раз."""
-        source_path = self.root / str(project_id) / "source.sav"
+        source_path = self.source_path(project_id, project)
         refreshed = inspect_sav(source_path).to_dict()
         previous = project["configuration"]["questions"]
         previous_by_code = {item["code"]: item for item in previous}
@@ -254,14 +263,24 @@ class ProjectStore:
         project["configuration"]["updated_at"] = datetime.now(UTC).isoformat()
         return project
 
-    def original_path(self, project_id: UUID) -> Path | None:
+    def original_path(self, project_id: UUID, project: dict | None = None) -> Path | None:
         """Загруженный CSV или TSV, если проект создан из таблицы."""
-        self.get(project_id)
-        return next((self.root / str(project_id)).glob("original.*"), None)
+        return next(self.source_path(project_id, project).parent.glob("original.*"), None)
 
-    def source_path(self, project_id: UUID) -> Path:
-        self.get(project_id)
-        return self.root / str(project_id) / "source.sav"
+    def source_path(self, project_id: UUID, project: dict | None = None) -> Path:
+        snapshot = self.get(project_id) if project is None else project
+        return source_directory(self.project_dir(project_id), snapshot) / "source.sav"
+
+    def _stage_source_version(self, project_id: UUID, project: dict, staging: Path) -> None:
+        """Install immutable inputs before the document publishes their reference."""
+        generation = uuid4().hex
+        checksum = file_sha256(staging / "source.sav")
+        versions = self.project_dir(project_id) / "sources"
+        versions.mkdir(exist_ok=True)
+        os.replace(staging, versions / generation)
+        project["source"] = {
+            **project["source"], "generation": generation, "dataset_sha256": checksum,
+        }
 
     def report_cache_dir(self, project_id: UUID) -> Path:
         self.get(project_id)

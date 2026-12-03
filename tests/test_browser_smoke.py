@@ -2200,6 +2200,52 @@ def test_drag_scrolls_the_list_and_saves_the_new_position(
     expect(page.locator(".question-drag-preview")).to_have_count(0)
 
 
+def test_late_navigation_and_stale_revisions_leave_the_latest_project_open(
+    page: Page, live_server: str, tmp_path: Path,
+) -> None:
+    from tests.test_sav_reader import write_fixture
+
+    source = tmp_path / "navigation.sav"
+    write_fixture(source)
+    _open_project(page, live_server, source)
+    result = page.evaluate("""async () => {
+      const current = currentProject;
+      const first = { ...current, id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: "First" };
+      const second = { ...current, id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", name: "Second" };
+      const pending = new Map();
+      const fetchOriginal = window.fetch;
+      window.fetch = (url, options) => {
+        const id = String(url).split("/").at(-1);
+        if (id !== first.id && id !== second.id) return fetchOriginal(url, options);
+        return new Promise(resolve => pending.set(id, resolve));
+      };
+      try {
+        history.pushState(null, "", `#/projects/${first.id}/data`);
+        const requestA = applyRoute();
+        history.pushState(null, "", `#/projects/${second.id}/data`);
+        const requestB = applyRoute();
+        pending.get(second.id)(new Response(JSON.stringify(second)));
+        await requestB;
+        pending.get(first.id)(new Response(JSON.stringify(first)));
+        await requestA;
+        const newer = { ...second, configuration: { ...second.configuration, revision: 10 } };
+        ProjectState.accept(newer);
+        ProjectState.accept(second);
+        return {
+          id: currentProject.id, route: location.hash,
+          revision: currentProject.configuration.revision,
+        };
+      } finally {
+        window.fetch = fetchOriginal;
+      }
+    }""")
+    assert result == {
+        "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        "route": "#/projects/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/data",
+        "revision": 10,
+    }
+
+
 def test_drag_server_rejection_restores_the_list(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
@@ -2781,7 +2827,9 @@ def test_new_wave_shows_the_diff_and_replaces_data(
     expect(page.locator("#table-body tr[data-code='CITY']")).to_be_visible(timeout=UI_TIMEOUT)
 
 
-def test_ai_report_goes_from_brief_to_docx(page: Page, live_server: str, tmp_path: Path) -> None:
+def test_ai_report_goes_from_brief_to_docx(
+    page: Page, live_server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from sav_analytics.api_dependencies import get_long_chat_model, get_settings
     from sav_analytics.settings import Settings
     from tests.test_autoreport import TextModel
@@ -2792,6 +2840,9 @@ def test_ai_report_goes_from_brief_to_docx(page: Page, live_server: str, tmp_pat
         data_dir=tmp_path, assistant_base_url="http://stub.local", assistant_model="stub"
     )
     app.dependency_overrides[get_long_chat_model] = lambda: model
+    monkeypatch.setattr(
+        "sav_analytics.autoreport_jobs.get_long_chat_model", lambda _settings: model,
+    )
     source = tmp_path / "survey.sav"
     write_fixture(source)
     try:

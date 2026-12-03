@@ -446,7 +446,7 @@ async function deleteWeight() {
   if (!currentProject || !currentWeightId) return;
   const errorBox = document.querySelector("#weight-error");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/weights/${currentWeightId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/weights/${currentWeightId}`, { method: "DELETE" }));
     closeWeight();
     renderProject();
     showToast("Вес удалён");
@@ -543,11 +543,11 @@ document.querySelector("#weight-form").addEventListener("submit", async event =>
     const url = currentWeightId
       ? `/api/projects/${currentProject.id}/weights/${currentWeightId}`
       : `/api/projects/${currentProject.id}/weights`;
-    currentProject = await api(url, {
+    ProjectState.accept(await api(url, {
       method: currentWeightId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     const created = !currentWeightId;
     if (created) {
       currentWeightId = configuredWeights().find(item => item.name === payload.name)?.id;

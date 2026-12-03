@@ -85,11 +85,18 @@ def _build(context: JobContext) -> dict[str, Any]:
                 context.repository, project_id, context.payload["cache_key"]
             )
         else:
+            snapshot = context.payload["project"]
+            if report_cache_key(snapshot) != context.payload["cache_key"]:
+                raise JobFailure(
+                    "Задание создано до обновления формата отчёта. Соберите его заново.",
+                    "REPORT_SNAPSHOT_OUTDATED",
+                )
             prepared = prepare_report(
                 context.repository,
                 project_id,
-                context.payload["project"],
+                snapshot,
                 progress_callback=context.progress,
+                publication=context.publication,
             )
     except ProjectNotFoundError as exc:
         raise JobFailure("Проект удалён.", "REPORT_BUILD_FAILED") from exc

@@ -38,7 +38,7 @@ def not_applicable_suggestions(
 ) -> dict:
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     groups = suggest_not_applicable_codes(source, project)
@@ -102,7 +102,9 @@ def check_nested_questions(
     if len(selected) != len(request.brands):
         raise HTTPException(status_code=422, detail="Один из вопросов не найден.")
     sources = list(dict.fromkeys(name for q in selected for name in q["source_variables"]))
-    frame = read_project_frame(repository.source_path(project_id), project, sources, all_waves=True)
+    frame = read_project_frame(
+        repository.source_path(project_id, project), project, sources, all_waves=True,
+    )
     assessment = assess_block(
         selected, {v["name"]: v for v in project["inspection"]["variables"]}, frame
     )
@@ -240,7 +242,7 @@ def preview_question(
     try:
         project, question = repository.question(project_id, code)
         return calculate_preview(
-            repository.source_path(project_id),
+            repository.source_path(project_id, project),
             question,
             project["inspection"]["variables"],
             project,

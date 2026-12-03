@@ -57,10 +57,10 @@ document.querySelector('#nested-form').addEventListener('submit', async event =>
   const brands = Object.fromEntries([...document.querySelectorAll('[data-nested-brand]')]
     .map(input => [input.dataset.nestedBrand, input.value.trim()]));
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questions/nest`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/nest`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ label: document.querySelector('#nested-title').value.trim(), brands }),
-    });
+    }));
     selectedQuestionCodes.clear();
     document.querySelector('#nested-dialog').close();
     renderProject();
@@ -95,10 +95,10 @@ document.querySelector('#table-body').addEventListener('click', async event => {
   const remove = event.target.closest('[data-unnest]');
   if (!remove) return;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questions/unnest`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/unnest`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ group_id: remove.dataset.unnest }),
-    });
+    }));
     renderProject();
     showToast('Блок разобран, вопросы и настройки сохранены');
   } catch (error) { alert(error.message); }

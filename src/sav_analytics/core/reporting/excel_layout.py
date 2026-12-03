@@ -18,7 +18,6 @@ from ..statistics import (
     OverallTestResult,
     StatisticalTestResult,
     chi_square_test,
-    effective_sample_size,
     rao_scott_chi_square,
     skipped_overall,
     weighted_welch_anova,
@@ -26,27 +25,19 @@ from ..statistics import (
 )
 from .blocks import write_block
 from .data import ReportData
+from .metrics import (
+    MetricCell,
+    calculate_balance_row,
+    calculate_numeric_row,
+    calculate_proportion_row,
+)
 from .models import ReportError, StatisticalAuditEntry
+from .recording import RecordingSheet
 from .statistics import (
     StatisticsAuditWriter,
-    balance_result,
     cell_note,
     column_position,
-    find_wave_target,
-    mean_test,
-    pairwise_balance_entries,
-    pairwise_mean_entries,
-    pairwise_proportion_entries,
-    proportion_test,
-    record_total_comparison,
-    record_wave_comparison,
     render_audit_entry,
-    unweighted_mean_context,
-    unweighted_mean_test,
-    unweighted_proportion_context,
-    unweighted_proportion_test,
-    wave_mean_test,
-    wave_proportion_test,
 )
 from .styles import (
     BAR,
@@ -59,7 +50,7 @@ from .styles import (
     QUESTION_HEIGHT,
     ROW_HEIGHT,
     ReportFormats,
-    result_format,
+    result_marks,
 )
 
 
@@ -476,6 +467,8 @@ def _write_cell_note(
     index: int,
     comparisons: list[StatisticalAuditEntry | None],
     pairwise: list[StatisticalAuditEntry],
+    *,
+    base_note: str | None = None,
 ) -> None:
     """Примечание к ячейке, если для неё есть что сказать.
 
@@ -486,6 +479,8 @@ def _write_cell_note(
     note = cell_note(
         context.settings, [entry for entry in comparisons if entry], pairwise
     )
+    if base_note:
+        note = "\n\n".join(part for part in (note, base_note) if part)
     if not note:
         return
     detailed = context.settings["show_p_values"] or context.settings.get("note_skip_reasons")
@@ -832,11 +827,8 @@ def _write_metric_row(
     derived: bool = False,
 ) -> int:
     sheet = context.sheet
-    columns = context.columns
     formats = context.formats
     statistical_settings = context.settings
-    audit_entries = context.audit_entries
-    audit_context = context.audit_context
     eligible_mask = (
         context.base_mask if valid_mask is None else context.base_mask & valid_mask
     )
@@ -848,70 +840,11 @@ def _write_metric_row(
     sheet.write(row, 0, label, label_format(metric_unit=format_family))
     if format_family == "percent" and not derived:
         context.bars.append(row)
-    total_mask = columns[0]["mask"]
-    pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None] = {}
-    weights = statistical_settings["weights"]
-    vectorized = (
-        unweighted_proportion_context(outcome, eligible_mask, columns)
-        if weights is None
-        else None
+    result = calculate_proportion_row(
+        context.columns, outcome, eligible_mask, statistical_settings, context.audit_context, label,
     )
-    # Строка сначала считается целиком и только потом пишется: число знаков
-    # выбирается для всей строки, а решить это можно лишь после последней
-    # колонки. Порядок записей аудита тот же, что при записи по ходу.
-    cells: list[_RowCell] = []
-    for index, column in enumerate(columns, start=1):
-        position = index - 1
-        if vectorized is None:
-            mask = column["mask"] & eligible_mask
-            value = _weighted_ratio(outcome, mask, weights)
-            base = int(mask.sum())
-            result = proportion_test(
-                outcome,
-                total_mask,
-                column,
-                eligible_mask,
-                columns,
-                statistical_settings,
-            )
-        else:
-            base = vectorized.bases[position]
-            value = _ratio(vectorized.successes[position], base)
-            result = unweighted_proportion_test(
-                vectorized,
-                position,
-                column,
-                columns,
-                statistical_settings,
-            )
-        total_entry = record_total_comparison(
-            audit_entries, audit_context, label, column, columns, result
-        )
-        wave_target, wave_result = wave_proportion_test(
-            outcome, column, eligible_mask, columns, statistical_settings
-        )
-        wave_entry = record_wave_comparison(
-            audit_entries, audit_context, label, column, columns, wave_target, wave_result
-        )
-        pairwise = pairwise_proportion_entries(
-            outcome,
-            column,
-            eligible_mask,
-            columns,
-            statistical_settings,
-            audit_entries,
-            audit_context,
-            label,
-            pairwise_cache,
-            vectorized,
-        )
-        cells.append(
-            _RowCell(
-                value, base, result, wave_target, wave_result,
-                [total_entry, wave_entry], pairwise,
-            )
-        )
-    _write_row_cells(context, row, cells, format_family, pairwise_cache, derived=derived)
+    context.audit_entries.extend(result.audit_entries)
+    _write_row_cells(context, row, result.cells, format_family, result.pairwise, derived=derived)
     row += 1
     if format_family != "percent":
         return row
@@ -1015,117 +948,14 @@ def _write_numeric_metric(
     series: pd.Series,
     metric: str = "mean",
 ) -> int:
-    sheet = context.sheet
-    columns = context.columns
-    formats = context.formats
-    statistical_settings = context.settings
-    audit_entries = context.audit_entries
-    audit_context = context.audit_context
-    base_mask = context.base_mask
-    sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label(metric_unit="number"))
-    pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None] = {}
-    weights = statistical_settings["weights"]
-    mean_context = (
-        unweighted_mean_context(series, base_mask, columns)
-        if metric == "mean" and weights is None
-        else None
+    context.sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
+    context.sheet.write(row, 0, label, context.formats.derived_label(metric_unit="number"))
+    result = calculate_numeric_row(
+        context.columns, series, context.base_mask, context.settings, context.audit_context,
+        label, metric,
     )
-    for index, column in enumerate(columns, start=1):
-        mask = column["mask"] & base_mask
-        numeric = pd.to_numeric(series[mask], errors="coerce").dropna()
-        numeric_weights = weights.loc[numeric.index] if weights is not None else None
-        value: float | None
-        if numeric.empty:
-            value = None
-        elif numeric_weights is not None:
-            value = _weighted_numeric_metric(numeric, numeric_weights, metric)
-        elif metric == "mean":
-            value = float(numeric.mean())
-        elif metric == "median":
-            value = float(numeric.median())
-        elif metric == "min":
-            value = float(numeric.min())
-        elif metric == "max":
-            value = float(numeric.max())
-        elif metric == "std":
-            value = float(numeric.std(ddof=1)) if len(numeric) > 1 else None
-        else:
-            std = float(numeric.std(ddof=1)) if len(numeric) > 1 else None
-            value = std / math.sqrt(len(numeric)) if std is not None else None
-        result = None
-        total_entry = None
-        if metric == "mean":
-            result = (
-                unweighted_mean_test(
-                    mean_context,
-                    index - 1,
-                    column,
-                    columns,
-                    statistical_settings,
-                )
-                if mean_context is not None
-                else mean_test(
-                    series,
-                    columns[0]["mask"],
-                    column,
-                    base_mask,
-                    columns,
-                    statistical_settings,
-                )
-            )
-            total_entry = record_total_comparison(
-                audit_entries, audit_context, label, column, columns, result
-            )
-        wave_target = None
-        wave_result = None
-        wave_entry = None
-        if metric == "mean":
-            wave_target, wave_result = wave_mean_test(
-                series, column, base_mask, columns, statistical_settings
-            )
-            wave_entry = record_wave_comparison(
-                audit_entries,
-                audit_context,
-                label,
-                column,
-                columns,
-                wave_target,
-                wave_result,
-            )
-        separated = context.separated(index)
-        if value is None or not math.isfinite(value):
-            sheet.write_string(
-                row, index, "–", formats.absent(separated=separated, derived=True)
-            )
-        else:
-            cell_format = result_format(
-                formats,
-                "mean",
-                len(numeric),
-                result,
-                statistical_settings,
-                wave_result,
-                separated=separated,
-                derived=True,
-            )
-            sheet.write_number(row, index, value, cell_format)
-        if metric == "mean":
-            pairwise = pairwise_mean_entries(
-                series,
-                column,
-                base_mask,
-                columns,
-                statistical_settings,
-                audit_entries,
-                audit_context,
-                label,
-                pairwise_cache,
-                mean_context,
-            )
-            _write_cell_note(
-                context, row, index, [total_entry, wave_entry], pairwise
-            )
+    context.audit_entries.extend(result.audit_entries)
+    _write_row_cells(context, row, result.cells, "mean", result.pairwise, derived=True)
     if metric == "mean":
         return _write_overall_row(
             context, row + 1, "Welch ANOVA, p", _welch_runner(context, series)
@@ -1140,138 +970,89 @@ def _write_balance_metric_row(
     eligible_mask: pd.Series,
     method: str,
 ) -> int:
-    sheet = context.sheet
-    columns = context.columns
-    formats = context.formats
-    settings = context.settings
-    audit_entries = context.audit_entries
-    audit_context = context.audit_context
-    sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
-    sheet.write(row, 0, label, formats.derived_label(metric_unit="points"))
-    total_mask = columns[0]["mask"] & eligible_mask
-    pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None] = {}
-    cells: list[_RowCell] = []
-    for column in columns:
-        current_mask = column["mask"] & eligible_mask
-        weights = settings["weights"]
-        if not current_mask.any():
-            value = None
-        elif weights is None:
-            value = float(scores[current_mask].mean())
-        else:
-            value = float(
-                (scores[current_mask] * weights[current_mask]).sum()
-                / weights[current_mask].sum()
-            )
-        total_result = None
-        total_entry = None
-        if column.get("compare_to_total"):
-            total_result = balance_result(
-                scores,
-                current_mask,
-                total_mask & ~column["mask"],
-                settings,
-                columns,
-                column,
-                method,
-            )
-            total_entry = record_total_comparison(
-                audit_entries, audit_context, label, column, columns, total_result
-            )
-        wave_target = find_wave_target(column, columns, settings)
-        wave_result = None
-        wave_entry = None
-        if wave_target is not None:
-            wave_result = balance_result(
-                scores,
-                current_mask,
-                wave_target["mask"] & eligible_mask,
-                settings,
-                columns,
-                column,
-                method,
-            )
-            wave_entry = record_wave_comparison(
-                audit_entries,
-                audit_context,
-                label,
-                column,
-                columns,
-                wave_target,
-                wave_result,
-            )
-        pairwise = pairwise_balance_entries(
-            scores,
-            column,
-            eligible_mask,
-            columns,
-            settings,
-            audit_entries,
-            audit_context,
-            label,
-            method,
-            pairwise_cache,
-        )
-        cells.append(
-            _RowCell(
-                value, int(current_mask.sum()), total_result, wave_target, wave_result,
-                [total_entry, wave_entry], pairwise,
-            )
-        )
-    _write_row_cells(context, row, cells, "percent", pairwise_cache, derived=True)
+    context.sheet.set_row(row, ROW_HEIGHT, None, OUTLINE_DETAIL)
+    context.sheet.write(row, 0, label, context.formats.derived_label(metric_unit="points"))
+    result = calculate_balance_row(
+        context.columns, scores, eligible_mask, context.settings, context.audit_context,
+        label, method,
+    )
+    context.audit_entries.extend(result.audit_entries)
+    _write_row_cells(
+        context, row, result.cells, "percent", result.pairwise, derived=True, show_base=True,
+    )
     return row + 1
-
-
-@dataclass(frozen=True)
-class _RowCell:
-    """Посчитанная ячейка строки долей, ещё не записанная в лист."""
-
-    value: float | None
-    base: int
-    result: StatisticalTestResult | None
-    wave_target: dict[str, Any] | None
-    wave_result: StatisticalTestResult | None
-    comparisons: list[StatisticalAuditEntry | None]
-    pairwise: list[StatisticalAuditEntry]
 
 
 def _write_row_cells(
     context: _RowContext,
     row: int,
-    cells: list[_RowCell],
+    cells: list[MetricCell],
     family: str,
     pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None],
     *,
     derived: bool,
+    show_base: bool = False,
 ) -> None:
     extra_decimal = family == "percent" and _rounding_hides_difference(
         context.columns, cells, pairwise_cache, context.formats.percent_decimals
     )
+    decimals = (
+        context.formats.mean_decimals if family == "mean" else context.formats.percent_decimals
+    ) + int(extra_decimal)
     for index, cell in enumerate(cells, start=1):
         separated = context.separated(index)
+        column_base = context.columns[index - 1]["base"]
+        small, direction, wave = result_marks(
+            cell.base, cell.result, context.settings, cell.wave_result,
+        )
+        if isinstance(context.sheet, RecordingSheet):
+            context.sheet.metrics[(row, index)] = {
+                "base": cell.base,
+                "denominator": cell.denominator,
+                "decimals": decimals,
+                "direction": direction,
+                "wave": wave,
+                "small": small,
+                "comparisons": [
+                    {
+                        "kind": entry.comparison,
+                        "target": entry.group_b,
+                        "direction": entry.result.direction if entry.result else None,
+                        "p_value": entry.result.p_value if entry.result else None,
+                        "reason": entry.result.reason if entry.result else entry.reason,
+                    }
+                    for entry in (*cell.comparisons, *cell.pairwise) if entry is not None
+                ],
+            }
         if cell.value is None:
             context.sheet.write_string(
                 row, index, "–", context.formats.absent(separated=separated, derived=derived)
             )
         else:
-            cell_format = result_format(
-                context.formats,
+            cell_format = context.formats.value(
                 family,
-                cell.base,
-                cell.result,
-                context.settings,
-                cell.wave_result,
+                direction=direction,
+                wave=wave,
+                small=small,
                 separated=separated,
                 derived=derived,
                 extra_decimal=extra_decimal,
             )
-            context.sheet.write_number(row, index, cell.value * 100, cell_format)
-        _write_cell_note(context, row, index, cell.comparisons, cell.pairwise)
+            value = cell.value * 100 if family == "percent" else cell.value
+            context.sheet.write_number(row, index, value, cell_format)
+        base_note = None
+        if (family == "mean" or show_base) and cell.base != column_base:
+            base_note = f"Валидная база показателя, N = {cell.base}."
+            if context.settings["weights"] is not None and cell.denominator is not None:
+                base_note += f" Сумма весов = {cell.denominator:.6g}."
+        _write_cell_note(
+            context, row, index, cell.comparisons, cell.pairwise, base_note=base_note,
+        )
 
 
 def _rounding_hides_difference(
     columns: list[dict[str, Any]],
-    cells: list[_RowCell],
+    cells: list[MetricCell],
     pairwise_cache: dict[tuple[int, int], StatisticalTestResult | None],
     decimals: int,
 ) -> bool:
@@ -1467,9 +1248,6 @@ def excel_column_name(index: int) -> str:
         result = chr(65 + remainder) + result
     return result
 
-def _ratio(numerator: Any, denominator: int) -> float | None:
-    return float(numerator) / denominator if denominator else None
-
 def _weighted_base(mask: pd.Series, weights: pd.Series) -> int:
     """Взвешенная база — сумма весов, целым числом.
 
@@ -1478,35 +1256,6 @@ def _weighted_base(mask: pd.Series, weights: pd.Series) -> int:
     часть смысла не несёт, а в шапке рядом с целым `N` только мешает.
     """
     return int(round(float(weights[mask].sum())))
-
-def _weighted_ratio(outcome: pd.Series, mask: pd.Series, weights: pd.Series) -> float | None:
-    selected_weights = weights[mask]
-    if selected_weights.empty:
-        return None
-    return float(weights[mask & outcome.fillna(False).astype(bool)].sum() / selected_weights.sum())
-
-def _weighted_numeric_metric(
-    values: pd.Series, weights: pd.Series, metric: str
-) -> float | None:
-    weight_sum = float(weights.sum())
-    mean = float((values * weights).sum() / weight_sum)
-    if metric == "mean":
-        return mean
-    if metric == "median":
-        ordered = pd.DataFrame({"value": values, "weight": weights}).sort_values("value")
-        cumulative = ordered["weight"].cumsum()
-        return float(ordered.loc[cumulative >= weight_sum / 2, "value"].iloc[0])
-    if metric == "min":
-        return float(values.min())
-    if metric == "max":
-        return float(values.max())
-    denominator = weight_sum - float((weights**2).sum()) / weight_sum
-    if denominator <= 0:
-        return None
-    variance = float((weights * (values - mean) ** 2).sum() / denominator)
-    if metric == "std":
-        return math.sqrt(variance)
-    return math.sqrt(variance / effective_sample_size(weights))
 
 def _equal(left: Any, right: Any) -> bool:
     try:

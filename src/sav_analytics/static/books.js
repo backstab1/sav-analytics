@@ -82,7 +82,7 @@ async function bookAction(run) {
   try {
     const project = await run();
     if (!project) return;
-    currentProject = project;
+    ProjectState.accept(project);
     renderProject();
     renderBookSwitch();
   } catch (error) {

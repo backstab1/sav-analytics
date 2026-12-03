@@ -150,6 +150,8 @@ def write_block(
                     continue
                 value, fmt = recording.cells.get((source_row, c), (None, {}))
                 sheet.write(row, target_col, value, formats.get(**fmt))
+                if isinstance(sheet, RecordingSheet) and (source_row, c) in recording.metrics:
+                    sheet.metrics[(row, target_col)] = recording.metrics[(source_row, c)]
                 note = recording.notes.get((source_row, c))
                 if note:
                     sheet.write_comment(row, target_col, note)

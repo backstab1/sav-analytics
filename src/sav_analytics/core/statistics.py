@@ -7,6 +7,7 @@ from statistics import NormalDist
 from typing import Any, Literal
 
 import numpy as np
+import pandas as pd
 from scipy.stats import chi2, studentized_range
 from scipy.stats import f as fisher_f
 from scipy.stats import t as student_t
@@ -244,7 +245,7 @@ def welch_t_test(
 
 
 def effective_sample_size(weights: Iterable[float]) -> float:
-    sample = np.asarray(list(weights), dtype=float)
+    sample = _sample_array(weights, float)
     if not len(sample) or np.any(~np.isfinite(sample)) or np.any(sample <= 0):
         raise ValueError("Веса должны быть конечными положительными числами.")
     return float(sample.sum() ** 2 / np.square(sample).sum())
@@ -616,11 +617,18 @@ def _finite_sample(values: Iterable[float]) -> np.ndarray:
     return sample[np.isfinite(sample)]
 
 
+def _sample_array(values: Iterable[float] | Iterable[bool], dtype: type) -> np.ndarray:
+    """Keep array-backed inputs in NumPy and still accept one-shot iterables."""
+    if isinstance(values, (pd.Series, list, tuple)) or type(values) is np.ndarray:
+        return np.asarray(values, dtype=dtype)
+    return np.asarray(list(values), dtype=dtype)
+
+
 def _weighted_sample(
     outcome: Iterable[bool], weights: Iterable[float]
 ) -> tuple[np.ndarray, np.ndarray]:
-    selected = np.asarray(list(outcome), dtype=bool)
-    sample_weights = np.asarray(list(weights), dtype=float)
+    selected = _sample_array(outcome, bool)
+    sample_weights = _sample_array(weights, float)
     if not len(selected) or len(selected) != len(sample_weights):
         raise ValueError("Значения и веса должны иметь одинаковую ненулевую длину.")
     if np.any(~np.isfinite(sample_weights)) or np.any(sample_weights <= 0):
@@ -631,8 +639,8 @@ def _weighted_sample(
 def _weighted_numeric_sample(
     values: Iterable[float], weights: Iterable[float]
 ) -> tuple[np.ndarray, np.ndarray]:
-    sample = np.asarray(list(values), dtype=float)
-    sample_weights = np.asarray(list(weights), dtype=float)
+    sample = _sample_array(values, float)
+    sample_weights = _sample_array(weights, float)
     if not len(sample) or len(sample) != len(sample_weights):
         raise ValueError("Значения и веса должны иметь одинаковую ненулевую длину.")
     valid = np.isfinite(sample)

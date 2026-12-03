@@ -82,6 +82,24 @@ def _runner(job_id: str) -> Callable[[JobContext], dict[str, Any]]:
     return run
 
 
+def start_worker_job(
+    repository: Any, project_id: str, kind: str, title: str, inputs: dict[str, Any],
+    *, subject: str,
+) -> dict[str, Any]:
+    job = dispatch.queue_for(repository).enqueue(
+        PREFIX + kind,
+        inputs,
+        project_id=project_id,
+        title=title,
+        subject=subject,
+        max_attempts=2,
+        timeout_seconds=dispatch._settings().report_timeout_seconds,
+        created_by=current_actor_id(),
+    )
+    dispatch.submit(repository, job)
+    return payload(job)
+
+
 def retry_job(repository: Any, project_id: str, job_id: str) -> dict[str, Any] | None:
     """Повторить упавшую задачу с теми же входными данными."""
     queue = dispatch.queue_for(repository)
@@ -90,6 +108,10 @@ def retry_job(repository: Any, project_id: str, job_id: str) -> dict[str, Any] |
         return None
     if job["status"] not in ("failed", "cancelled"):
         return payload(job)
+    if job["runner"] == "worker":
+        restarted = queue.retry(job_id)
+        dispatch.submit(repository, restarted)
+        return payload(restarted)
     with _guard:
         known = job_id in _functions
     if not known:

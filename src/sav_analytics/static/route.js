@@ -7,6 +7,22 @@
    перезагрузка страницы возвращает туда же (GAP-007).
    ================================================================ */
 let applyingRoute = false;
+let routeRequest = 0;
+
+function cancelRouteRequest() {
+  routeRequest += 1;
+  applyingRoute = false;
+}
+
+async function openLibraryProject(projectId) {
+  cancelRouteRequest();
+  const request = routeRequest;
+  const pending = TablesSection.flushPending();
+  if (pending) await pending;
+  if (request !== routeRequest) return;
+  const project = await api(`/api/projects/${projectId}`);
+  if (request === routeRequest) showProject(project);
+}
 
 function currentRoute() {
   if (!document.querySelector("#screen-home").hidden) return "#/home";
@@ -42,7 +58,10 @@ function restoreStartRoute() {
 }
 
 async function applyRoute() {
-  const match = location.hash.match(/^#\/projects\/([0-9a-f-]{36})(?:\/([a-z]+))?(?:\/([a-z]+))?$/);
+  const hash = location.hash;
+  const request = ++routeRequest;
+  const current = () => request === routeRequest && hash === location.hash;
+  const match = hash.match(/^#\/projects\/([0-9a-f-]{36})(?:\/([a-z]+))?(?:\/([a-z]+))?$/);
   applyingRoute = true;
   try {
     if (location.hash === "#/home") {
@@ -68,16 +87,21 @@ async function applyRoute() {
         history.replaceState(null, "", currentRoute());
         return;
       }
+      const pending = TablesSection.flushPending();
+      if (pending) await pending;
+      if (!current()) return;
       const project = await api(`/api/projects/${match[1]}`);
+      if (!current()) return;
       if (tab) reportTab = tab;
       showProject(project, view);
     } catch (error) {
+      if (!current()) return;
       history.replaceState(null, "", "#/");
       try { localStorage.removeItem(LAST_ROUTE_KEY); } catch { /* нечего чистить */ }
       showError(errorBox, error);
     }
   } finally {
-    applyingRoute = false;
+    if (request === routeRequest) applyingRoute = false;
   }
   writeRoute();
 }

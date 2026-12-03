@@ -30,7 +30,7 @@ def preview_formula(
         payload = definition.model_dump()
         if formula_id is not None:
             payload["id"] = str(formula_id)
-        return formula_preview(repository.source_path(project_id), payload, project)
+        return formula_preview(repository.source_path(project_id, project), payload, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     except FormulaError as exc:

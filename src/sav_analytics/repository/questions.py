@@ -40,7 +40,9 @@ class QuestionEditing(ProjectStore):
         if len(selected) != len(brands):
             raise InvalidUploadError("Один из вопросов не найден.")
         sources = list(dict.fromkeys(name for q in selected for name in q["source_variables"]))
-        frame = read_project_frame(self.source_path(project_id), project, sources, all_waves=True)
+        frame = read_project_frame(
+            self.source_path(project_id, project), project, sources, all_waves=True,
+        )
         try:
             project["configuration"]["questions"] = nest_questions(
                 project["configuration"]["questions"], label, brands,
@@ -213,7 +215,7 @@ class QuestionEditing(ProjectStore):
             raise InvalidUploadError("NET-группы для ранжирования не поддерживаются.")
         candidate = {**question, **changes}
         frame = read_project_frame(
-            self.source_path(project_id), project, sources, all_waves=True
+            self.source_path(project_id, project), project, sources, all_waves=True
         )
         variables = {item["name"]: item for item in project["inspection"]["variables"]}
         try:
@@ -289,7 +291,7 @@ class QuestionEditing(ProjectStore):
         )
         labelled = [item["value"] for item in variable.get("value_labels", [])]
         frame, metadata = pyreadstat.read_sav(
-            self.source_path(project_id),
+            self.source_path(project_id, project),
             usecols=[variable_name],
             apply_value_formats=False,
             user_missing=True,
@@ -346,7 +348,7 @@ class QuestionEditing(ProjectStore):
     def assess_not_applicable(self, project_id: UUID, code: str, values: list) -> dict:
         project, question = self.question(project_id, code)
         [assessment] = assess_not_applicable(
-            self.source_path(project_id), project, [(question, list(values))]
+            self.source_path(project_id, project), project, [(question, list(values))]
         )
         return assessment.to_dict()
 
@@ -368,7 +370,7 @@ class QuestionEditing(ProjectStore):
             return
         pending = [
             item
-            for item in assess_not_applicable(self.source_path(project_id), project, marks)
+            for item in assess_not_applicable(self.source_path(project_id, project), project, marks)
             if item.requires_confirmation
         ]
         if pending:
@@ -384,7 +386,7 @@ class QuestionEditing(ProjectStore):
             return {}
         project = self.get(project_id)
         frame = read_project_frame(
-            self.source_path(project_id), project, names, all_waves=True
+            self.source_path(project_id, project), project, names, all_waves=True
         )
         observed: dict[str, list] = {}
         for name in names:
@@ -537,7 +539,8 @@ class QuestionEditing(ProjectStore):
         except QuestionGroupError as exc:
             raise InvalidUploadError(str(exc)) from exc
         frame = read_project_frame(
-            self.source_path(project_id), project, group["source_variables"], all_waves=True
+            self.source_path(project_id, project),
+            project, group["source_variables"], all_waves=True
         )
         answered = frame[group["source_variables"]].notna().any(axis=1)
         if question_type == "ranking":

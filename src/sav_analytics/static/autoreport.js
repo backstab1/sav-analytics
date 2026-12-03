@@ -95,7 +95,7 @@ async function onAutoreportJobFinished(job) {
   if (job.kind === "autoreport_plan") autoreportStep = "plan";
   if (job.kind === "autoreport_build") {
     autoreportStep = "report";
-    currentProject = await api(`/api/projects/${currentProject.id}`);
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}`));
     renderProject();
   }
   if (currentView === "aireport") {

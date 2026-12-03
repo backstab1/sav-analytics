@@ -38,7 +38,7 @@ def report_preflight(
 ) -> dict:
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     return run_preflight(source, project).to_dict()
@@ -68,7 +68,7 @@ def prepare_project_report(
     # Готовый артефакт этой ревизии уже прошёл проверку при сборке, а повторный
     # preflight стоил бы лишнего чтения SAV на каждом скачивании.
     if get_cached_report(repository, project_id, project) is None:
-        report = run_preflight(repository.source_path(project_id), project)
+        report = run_preflight(repository.source_path(project_id, project), project)
         if not report.can_prepare:
             raise PreflightBlockedError(report)
     return start_report_job(repository, project_id, project)
@@ -88,7 +88,7 @@ def prepare_all_report_books(
     """
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     result = []

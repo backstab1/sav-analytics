@@ -95,10 +95,12 @@ def _table(card: dict[str, Any]) -> str:
     for row in table["rows"]:
         cells = [_cell(row["label"], width=first)]
         unit = {"percent": "%", "points": " п."}.get(row.get("unit", "percent"), "")
-        for cell in row["cells"][: len(columns)]:
+        for cell, column in zip(row["cells"], columns, strict=False):
             value = cell["value"]
             number = str(value).removesuffix(".0")
             text = "—" if value is None else f"{number}{unit}{ARROWS.get(cell['direction'] or '', '')}"
+            if value is not None and cell.get("base", column["base"]) != column["base"]:
+                text += f" (n={cell['base']})"
             color = {"higher": BRAND, "lower": "C93A3A"}.get(cell["direction"] or "")
             if cell.get("small"):
                 color = "9A9A9A"

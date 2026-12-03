@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, BinaryIO
 from uuid import UUID, uuid4
 
 from ..core.formulas import formula_variable, read_project_frame
 from ..core.questionnaire import value_key
 from ..core.sav_reader import SavReadError
+from ..core.survey_schema import SCHEMA_FILE
 from ..core.tabular_import import TabularImportError, convert_to_sav, is_tabular
 from ..core.waves import (
     WAVE_DIR,
@@ -94,13 +95,15 @@ class WaveSources(ProjectStore):
         project_id: UUID,
         staging_id: str,
         mapping: dict[str, str | None] | None = None,
+        *,
+        project: dict | None = None,
     ) -> dict[str, Any]:
         """Сопоставление и сходимость черновика волны.
 
         Без `mapping` — предложение по имени и подписи; с ним — проверка
         выбранного человеком.
         """
-        project = self.get(project_id)
+        project = self.get(project_id) if project is None else project
         wave = read_wave(self._staged(project_id, staging_id))
         rows = propose_mapping(project, wave)
         if mapping is not None:
@@ -150,12 +153,11 @@ class WaveSources(ProjectStore):
 
         Первая волна заводится из текущего исходника при добавлении второй.
         """
-        preview = self.wave_preview(project_id, staging_id, mapping)
+        project = self.get(project_id)
+        preview = self.wave_preview(project_id, staging_id, mapping, project=project)
         if preview["convergence"]["blocking"]:
             raise InvalidUploadError(" ".join(preview["convergence"]["blocking"]))
-        project = self.get(project_id)
         directory = self._wave_dir(project_id)
-        project_dir = self.root / str(project_id)
         waves = list(project.get("waves") or [])
         meta = dict(project.get("waves_meta") or {})
         if not waves:
@@ -173,7 +175,6 @@ class WaveSources(ProjectStore):
                 "added": [],
                 "code": None if meta["in_data"] else 1.0,
             }
-            shutil.copy2(project_dir / "source.sav", directory / f"{first['id']}.sav")
             waves.append(first)
         names = {item["name"] for item in base_variables(project)}
         allowed = {item["name"] for item in preview["unmatched"] if item["can_add"]}
@@ -207,10 +208,15 @@ class WaveSources(ProjectStore):
             "added": list(dict.fromkeys(added)),
             "code": float(int(max(numbers, default=0)) + 1),
         }
-        self._staged(project_id, staging_id).replace(directory / f"{wave['id']}.sav")
-        (directory / f".staging-{staging_id}.name").unlink(missing_ok=True)
+        if not project.get("waves"):
+            shutil.copy2(self.source_path(project_id, project), directory / f"{first['id']}.sav")
+        staged = self._staged(project_id, staging_id)
+        shutil.copy2(staged, directory / f"{wave['id']}.sav")
         waves.append(wave)
-        return self._restack(project_id, project, waves, meta)
+        result = self._restack(project_id, project, waves, meta)
+        staged.unlink(missing_ok=True)
+        staged.with_suffix(".name").unlink(missing_ok=True)
+        return result
 
     def set_wave_view(self, project_id: UUID, mode: str, value: Any = None) -> dict:
         """Выбрать волну для работы: одну, все вместе или сравнение.
@@ -256,7 +262,7 @@ class WaveSources(ProjectStore):
                 name for item in questions for name in item.get("source_variables") or []
             ))
             frame = read_project_frame(
-                self.source_path(project_id), project, [variable, *names], all_waves=True
+                self.source_path(project_id, project), project, [variable, *names], all_waves=True
             )
             for item, count in frame[variable].value_counts(dropna=True).items():
                 counts[value_key(item)] = int(count)
@@ -305,9 +311,8 @@ class WaveSources(ProjectStore):
             raise InvalidUploadError(
                 "Первая волна задаёт структуру проекта: удалите сначала остальные."
             )
-        result = self._restack(project_id, project, waves, dict(project.get("waves_meta") or {}))
-        (self._wave_dir(project_id) / f"{wave_id}.sav").unlink(missing_ok=True)
-        return result
+        # A concurrent restack can still be reading files from the older revision.
+        return self._restack(project_id, project, waves, dict(project.get("waves_meta") or {}))
 
     def _restack(
         self, project_id: UUID, project: dict, waves: list[dict], meta: dict
@@ -318,13 +323,17 @@ class WaveSources(ProjectStore):
         данным, как при замене исходника (PQ.8).
         """
         project_dir = self.root / str(project_id)
-        target = project_dir / "source.sav"
-        try:
-            stack_waves(waves, project_dir, meta["variable"], target)
-        except WaveError as exc:
-            raise InvalidUploadError(str(exc)) from exc
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        project["source"] = {"size": target.stat().st_size, "sha256": digest}
+        previous = self.source_path(project_id, project).parent
+        with TemporaryDirectory(prefix=".stack-", dir=project_dir) as directory:
+            staging = Path(directory)
+            try:
+                stack_waves(waves, project_dir, meta["variable"], staging / "source.sav")
+            except WaveError as exc:
+                raise InvalidUploadError(str(exc)) from exc
+            for path in [*previous.glob("original.*"), previous / SCHEMA_FILE]:
+                if path.is_file():
+                    shutil.copy2(path, staging / path.name)
+            self._stage_source_version(project_id, project, staging)
         project["waves"] = waves
         project["waves_meta"] = meta
         project = self._merged_structure(project_id, project)

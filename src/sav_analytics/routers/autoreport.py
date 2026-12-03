@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from .. import ai_jobs
 from ..api_dependencies import get_long_chat_model, get_repository
 from ..assistant.models import ChatModel
-from ..autoreport_jobs import run_build, run_plan
+from ..autoreport_jobs import build_inputs, run_plan
 from ..core import autoreport
 from ..core.docx_report import build_docx
 from ..core.questionnaire import stored_questionnaire
@@ -195,14 +195,15 @@ def start_build(
     if refusal is not None:
         return refusal
     assert model is not None
-    if not (autoreport.load(directory).get("plan") or {}).get("sections"):
+    state = autoreport.load(directory)
+    if not (state.get("plan") or {}).get("sections"):
         raise HTTPException(status_code=422, detail="Сначала составьте план отчёта.")
-    return ai_jobs.start_job(
+    return ai_jobs.start_worker_job(
         repository,
         str(project_id),
         "autoreport_build",
         "Сборка автоотчёта",
-        lambda progress: run_build(repository, project_id, model, body.overwrite, progress),
+        build_inputs(project, state, body.overwrite),
         subject="autoreport",
     )
 

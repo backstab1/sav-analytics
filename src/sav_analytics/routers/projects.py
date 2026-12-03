@@ -238,8 +238,8 @@ def download_source(
 ) -> FileResponse:
     try:
         project = repository.get(project_id)
-        path = repository.source_path(project_id)
-        original = repository.original_path(project_id)
+        path = repository.source_path(project_id, project)
+        original = repository.original_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     if original is not None:
@@ -266,7 +266,7 @@ def export_sav(
     """SAV с производными переменными: формулы, перекодировки, рассчитанные веса."""
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     handle = tempfile.NamedTemporaryFile(suffix=".sav", delete=False)

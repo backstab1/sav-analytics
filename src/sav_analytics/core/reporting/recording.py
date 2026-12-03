@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .excel_layout import excel_column_name
+from .statistics import excel_column_name
 from .styles import DOWN, FAINT, NEGATIVE, POSITIVE, UP
 
 BASE_FORMAT = "#,##0"
@@ -33,6 +33,7 @@ class RecordingSheet:
         self.cells: dict[tuple[int, int], tuple[Any, dict[str, Any]]] = {}
         self.notes: dict[tuple[int, int], str] = {}
         self.sections: dict[str, dict[str, Any]] = {}
+        self.metrics: dict[tuple[int, int], dict[str, Any]] = {}
 
     def write(self, row: int, col: int, value: Any, fmt: Any = None, *_: Any) -> int:
         self.cells[(row, col)] = (value, fmt or {})
@@ -138,7 +139,10 @@ def _row(recording: RecordingSheet, row: int, width: int) -> dict[str, Any]:
     else:
         kind = "value"
     cells = [
-        _cell(value, fmt, recording.notes.get((row, col)))
+        _cell(
+            value, fmt, recording.notes.get((row, col)),
+            recording.metrics.get((row, col)),
+        )
         for col, (value, fmt) in enumerate(written, start=1)
     ]
     # Доли по строке и от общего с Total не сравниваются: в Total у первой
@@ -174,9 +178,12 @@ def _add_index(cells: list[dict[str, Any]]) -> None:
             cell["index"] = cell["value"] / total * 100
 
 
-def _cell(value: Any, fmt: dict[str, Any], note: str | None) -> dict[str, Any]:
+def _cell(
+    value: Any, fmt: dict[str, Any], note: str | None,
+    metric: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if value is None or isinstance(value, str):
-        return {"value": None, "protocol": note} if note else {"value": None}
+        return {"value": None, **(metric or {}), **({"protocol": note} if note else {})}
     num_format = str(fmt.get("num_format", ""))
     decimals = re.search(r"0\.(0+)$", num_format)
     color = fmt.get("font_color")
@@ -206,6 +213,7 @@ def _cell(value: Any, fmt: dict[str, Any], note: str | None) -> dict[str, Any]:
         else "lower" if num_format.startswith(f'"{DOWN}')
         else None,
         "small": color == FAINT,
+        **(metric or {}),
         "higher_than": higher,
         "lower_than": lower,
         "higher_than_secondary": higher_weak,

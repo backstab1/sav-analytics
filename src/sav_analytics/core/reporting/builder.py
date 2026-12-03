@@ -54,8 +54,11 @@ def build_topline_artifacts(
     *,
     statistics_stream: TextIO | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
+    include_all_valid_questions: bool = False,
 ) -> ToplineArtifacts:
     data = prepare_report_data(path, project)
+    if include_all_valid_questions:
+        data = replace(data, filter_questions=data.questions)
     total_steps = data.total_steps
     completed_steps = 0
 

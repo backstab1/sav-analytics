@@ -21,6 +21,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -233,6 +235,7 @@ class JobQueue:
         completed: int | None = None,
         total: int | None = None,
         stage: str | None = None,
+        attempt: int | None = None,
     ) -> str:
         """Продлить аренду и записать прогресс.
 
@@ -254,9 +257,8 @@ class JobQueue:
         with self.engine.begin() as connection:
             result = connection.execute(
                 jobs.update()
-                .where(jobs.c.id == job_id)
-                .where(jobs.c.worker_id == worker_id)
-                .where(jobs.c.status == "running")
+                .where(*_attempt_conditions(job_id, worker_id, attempt))
+                .where(jobs.c.lease_until >= now)
                 .values(**values)
             )
             if result.rowcount != 1:
@@ -272,10 +274,41 @@ class JobQueue:
             return "timeout"
         return "continue"
 
-    def complete(self, job_id: str, worker_id: str, result: dict[str, Any]) -> bool:
+    @contextmanager
+    def publication(self, job_id: str, worker_id: str, attempt: int) -> Iterator[str]:
+        """Lock this attempt during its short filesystem publication."""
+        with self.engine.begin() as connection:
+            yield self.publication_status(connection, job_id, worker_id, attempt)
+
+    def publication_status(
+        self, connection: Connection, job_id: str, worker_id: str, attempt: int,
+    ) -> str:
+        row = connection.execute(
+            sa.select(
+                jobs.c.cancel_requested, jobs.c.lease_until,
+                jobs.c.started_at, jobs.c.timeout_seconds,
+            )
+            .where(*_attempt_conditions(job_id, worker_id, attempt))
+            .with_for_update()
+        ).first()
+        now = utcnow()
+        lease = aware(row.lease_until) if row is not None else None
+        started = aware(row.started_at) if row is not None else None
+        if row is None or lease is None or lease < now:
+            return "lost"
+        if row.cancel_requested:
+            return "cancel"
+        if started is not None and now - started > timedelta(seconds=row.timeout_seconds):
+            return "timeout"
+        return "continue"
+
+    def complete(
+        self, job_id: str, worker_id: str, result: dict[str, Any], *, attempt: int | None = None,
+    ) -> bool:
         return self._finish(
             job_id,
             worker_id,
+            attempt=attempt,
             status="complete",
             stage="Готово",
             result=json.dumps(result, ensure_ascii=False),
@@ -290,43 +323,45 @@ class JobQueue:
         error: str,
         code: str,
         retryable: bool = False,
+        attempt: int | None = None,
     ) -> str:
         """Провалить попытку; с `retryable` и оставшимися попытками —
         вернуть в очередь с паузой. Возвращает новый статус."""
         with self.engine.begin() as connection:
             row = connection.execute(
                 sa.select(jobs.c.attempts, jobs.c.max_attempts)
-                .where(jobs.c.id == job_id)
-                .where(jobs.c.worker_id == worker_id)
-                .where(jobs.c.status == "running")
+                .where(*_attempt_conditions(job_id, worker_id, attempt))
+                .with_for_update()
             ).first()
             if row is None:
                 return "lost"
             if retryable and row.attempts < row.max_attempts:
                 _requeue(connection, job_id, row.attempts, error, code)
                 return "queued"
-        self._finish(
-            job_id, worker_id, status="failed", stage="Ошибка", error=error, error_code=code
+        applied = self._finish(
+            job_id, worker_id, attempt=attempt,
+            status="failed", stage="Ошибка", error=error, error_code=code,
         )
-        return "failed"
+        return "failed" if applied else "lost"
 
-    def cancelled(self, job_id: str, worker_id: str) -> bool:
+    def cancelled(self, job_id: str, worker_id: str, *, attempt: int | None = None) -> bool:
         return self._finish(
             job_id,
             worker_id,
+            attempt=attempt,
             status="cancelled",
             stage="Отменено",
             error="Задание отменено.",
             error_code="JOB_CANCELLED",
         )
 
-    def _finish(self, job_id: str, worker_id: str, **values: Any) -> bool:
+    def _finish(
+        self, job_id: str, worker_id: str, *, attempt: int | None = None, **values: Any,
+    ) -> bool:
         with self.engine.begin() as connection:
             result = connection.execute(
                 jobs.update()
-                .where(jobs.c.id == job_id)
-                .where(jobs.c.worker_id == worker_id)
-                .where(jobs.c.status == "running")
+                .where(*_attempt_conditions(job_id, worker_id, attempt))
                 .values(
                     active_key=None,
                     finished_at=utcnow(),
@@ -424,7 +459,7 @@ class JobQueue:
                     jobs.c.timeout_seconds,
                     jobs.c.runner,
                     jobs.c.worker_id,
-                ).where(jobs.c.status == "running")
+                ).where(jobs.c.status == "running").with_for_update(skip_locked=True)
             ).all()
             for row in running:
                 started = aware(row.started_at)
@@ -462,6 +497,7 @@ class JobQueue:
                 sa.select(jobs.c.id, jobs.c.created_at)
                 .where(jobs.c.status == "queued")
                 .where(jobs.c.runner == "local")
+                .with_for_update(skip_locked=True)
             ).all()
             for row in orphaned:
                 created = aware(row.created_at)
@@ -491,6 +527,17 @@ class JobQueue:
     def delete_for_project(self, project_id: str) -> None:
         with self.engine.begin() as connection:
             connection.execute(jobs.delete().where(jobs.c.project_id == project_id))
+
+
+def _attempt_conditions(
+    job_id: str, worker_id: str, attempt: int | None,
+) -> list[sa.ColumnElement[bool]]:
+    conditions = [
+        jobs.c.id == job_id, jobs.c.worker_id == worker_id, jobs.c.status == "running",
+    ]
+    if attempt is not None:
+        conditions.append(jobs.c.attempts == attempt)
+    return conditions
 
 
 def _requeue(connection: Connection, job_id: str, attempts: int, error: str, code: str) -> None:

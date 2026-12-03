@@ -112,7 +112,7 @@ async function setAiSettings(settings) {
   });
   currentProject.ai = { enabled: aiStatus.enabled, acknowledged: aiStatus.acknowledged };
   // Запись проекта подняла ревизию — без неё следующая правка упрётся в конфликт.
-  currentProject = await api(`/api/projects/${currentProject.id}`);
+  ProjectState.accept(await api(`/api/projects/${currentProject.id}`));
   renderAiChrome();
 }
 
@@ -260,7 +260,7 @@ async function applySurveySchema(file) {
   const form = new FormData();
   form.append("file", file, file.name);
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/survey-schema`, { method: "POST", body: form });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/survey-schema`, { method: "POST", body: form }));
     currentQuestionCode = null;
     editor.hidden = true;
     renderProject();
@@ -423,11 +423,11 @@ document.querySelector("#questionnaire-apply").addEventListener("click", async (
   const button = document.querySelector("#questionnaire-apply");
   setBusy(button, true, "Применяем…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/questionnaire/apply`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/questionnaire/apply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ job_id: questionnaireJobId, row_ids: rowIds }),
-    });
+    }));
     closeSheet();
     renderProject();
     showToast(`Анкета применена: ${plural(rowIds.length, "изменение", "изменения", "изменений")}`);

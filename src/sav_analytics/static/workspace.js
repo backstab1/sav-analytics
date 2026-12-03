@@ -120,10 +120,10 @@ async function applyReportDraft() {
   try {
     if (draft.selection && draft.selection.kind !== "weight") {
       const { kind, value } = draft.selection;
-      currentProject = await api(`/api/projects/${currentProject.id}/report-${kind}`, {
+      ProjectState.accept(await api(`/api/projects/${currentProject.id}/report-${kind}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [`${kind}_id`]: value || null }),
-      });
+      }));
     } else {
       const patch = { ...draft.settings };
       if (draft.selection) {

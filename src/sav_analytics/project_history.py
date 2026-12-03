@@ -43,6 +43,12 @@ SECTION_LABELS = {
 _IGNORED = {"revision", "updated_at"}
 
 
+def _source_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    old = before.get("source") or {}
+    new = after.get("source") or {}
+    return any(old.get(key) != new.get(key) for key in ("generation", "sha256"))
+
+
 def trimmed(stacks: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
     return {"undo": stacks["undo"][-MAX_STEPS:], "redo": stacks["redo"][-MAX_STEPS:]}
 
@@ -59,6 +65,10 @@ def snapshot(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any] | 
     return {
         "configuration": before["configuration"],
         "inspection": before.get("inspection") if inspection_changed else None,
+        **(
+            {"source": before["source"], "survey_schema": before.get("survey_schema")}
+            if _source_changed(before, after) else {}
+        ),
         "sections": sections,
     }
 
@@ -75,6 +85,8 @@ def changed_sections(before: dict[str, Any], after: dict[str, Any]) -> list[str]
             labels.append(label)
     if before.get("inspection") != after.get("inspection"):
         labels.append(SECTION_LABELS["inspection"])
+    if _source_changed(before, after):
+        labels.append("версия массива")
     return labels
 
 
@@ -87,6 +99,12 @@ def restored(current: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
     project = {**current, "configuration": configuration}
     if step.get("inspection") is not None:
         project["inspection"] = step["inspection"]
+    if "source" in step:
+        project["source"] = step["source"]
+        if step["survey_schema"] is None:
+            project.pop("survey_schema", None)
+        else:
+            project["survey_schema"] = step["survey_schema"]
     return project
 
 

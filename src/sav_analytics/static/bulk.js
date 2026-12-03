@@ -101,11 +101,11 @@ function shiftedQuestionOrder(codes, selected, action) {
 }
 
 async function saveQuestionOrder(codes) {
-  currentProject = await api(`/api/projects/${currentProject.id}/questions/order`, {
+  ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/order`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ codes }),
-  });
+  }));
 }
 
 async function undoBulk(snapshot) {
@@ -122,7 +122,7 @@ async function undoBulk(snapshot) {
       groups.set(key, [...(groups.get(key) || []), item.code]);
     });
     for (const [key, codes] of groups) {
-      currentProject = await patchQuestions({ codes, [field]: JSON.parse(key) });
+      ProjectState.accept(await patchQuestions({ codes, [field]: JSON.parse(key) }));
     }
   }
 }
@@ -254,7 +254,7 @@ async function runBulk(body, caption) {
   const changed = Object.keys(body).filter(field => BULK_FIELDS.includes(field));
   const snapshot = changed.length ? bulkSnapshot(body.codes, changed) : null;
   try {
-    currentProject = await patchQuestions(body);
+    ProjectState.accept(await patchQuestions(body));
     lastBulkUndo = snapshot;
     renderProject();
     showToast(`${caption}: ${plural(body.codes.length, "вопрос", "вопроса", "вопросов")}`);
@@ -275,11 +275,11 @@ document.querySelector("#bulk-bar").addEventListener("change", async event => {
     if (!codes.length) return;
     if (!confirm(`Перенести из ${sourceCode} набор вывода, NET-группы, исключённые ответы, спецпоказатель и базу в ${plural(codes.length, "вопрос", "вопроса", "вопросов")}? Их нынешние настройки заменятся.`)) return;
     try {
-      currentProject = await api(`/api/projects/${currentProject.id}/questions/copy-settings`, {
+      ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/copy-settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source: sourceCode, codes }),
-      });
+      }));
       // Отмена хранит только поля массовой полосы, настройки вопроса она не вернёт.
       lastBulkUndo = null;
       renderProject();
@@ -300,11 +300,11 @@ document.querySelector("#bulk-bar").addEventListener("change", async event => {
       .filter(code => selectedQuestionCodes.has(code));
     try {
       const before = new Set(configuredQuestions().map(question => question.code));
-      currentProject = await api(`/api/projects/${currentProject.id}/questions/group`, {
+      ProjectState.accept(await api(`/api/projects/${currentProject.id}/questions/group`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ codes, question_type: questionType, ranking_encoding: rankingEncoding }),
-      });
+      }));
       const created = configuredQuestions().find(question => !before.has(question.code));
       // Отмена массовой полосы хранит поля вопросов, а не состав структуры:
       // группа разбирается обратно кнопкой в её карточке.

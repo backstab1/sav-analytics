@@ -507,7 +507,7 @@ document.querySelector("#model-form").addEventListener("submit", async event => 
   const button = document.querySelector("#add-model");
   setBusy(button, true, "Строим…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/analysis/models`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/analysis/models`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -517,7 +517,7 @@ document.querySelector("#model-form").addEventListener("submit", async event => 
         missing: document.querySelector("#model-missing").value,
         event: kind === "logistic" ? document.querySelector("#model-event").value || null : null,
       }),
-    });
+    }));
     renderAnalysisCounts();
     await loadAnalysisModels();
   } catch (error) {
@@ -531,7 +531,7 @@ document.querySelector("#model-list").addEventListener("click", async event => {
   const button = event.target.closest("[data-delete-model]");
   if (!button) return;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/analysis/models/${button.dataset.deleteModel}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/analysis/models/${button.dataset.deleteModel}`, { method: "DELETE" }));
     renderAnalysisCounts();
     await loadAnalysisModels();
   } catch (error) {
@@ -601,11 +601,11 @@ document.querySelector("#analysis-form").addEventListener("submit", async event 
   const button = document.querySelector("#add-analysis-card");
   setBusy(button, true, "Считаем…");
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/analysis/cards`, {
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/analysis/cards`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ a, b }),
-    });
+    }));
     renderAnalysisCounts();
     await loadAnalysisCards();
   } catch (error) {
@@ -619,7 +619,7 @@ document.querySelector("#analysis-cards").addEventListener("click", async event 
   const button = event.target.closest("[data-delete-card]");
   if (!button) return;
   try {
-    currentProject = await api(`/api/projects/${currentProject.id}/analysis/cards/${button.dataset.deleteCard}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/analysis/cards/${button.dataset.deleteCard}`, { method: "DELETE" }));
     renderAnalysisCounts();
     await loadAnalysisCards();
   } catch (error) {

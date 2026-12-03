@@ -28,7 +28,7 @@ def data_rows(
     try:
         project = repository.get(project_id)
         return browse_data_rows(
-            repository.source_path(project_id),
+            repository.source_path(project_id, project),
             project,
             columns=columns,
             filter_id=filter_id,

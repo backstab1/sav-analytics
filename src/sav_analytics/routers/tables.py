@@ -25,7 +25,7 @@ def preview_table(
 ) -> dict:
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     try:
@@ -54,7 +54,7 @@ def export_table(
     """Выгрузить книгой Excel таблицу экрана или все вопросы отчёта с её разрезом."""
     try:
         project = repository.get(project_id)
-        source = repository.source_path(project_id)
+        source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     try:
@@ -69,6 +69,7 @@ def export_table(
             filter_id=str(request.filter_id) if request.filter_id else None,
             overrides=_overrides(request),
             counts_sheet=request.sheet == "counts",
+            valid_view=request.sheet == "filter",
         )
     except ReportError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

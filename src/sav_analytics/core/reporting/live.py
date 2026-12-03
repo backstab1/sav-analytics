@@ -15,6 +15,7 @@ xlsxwriter ей передаётся лист, который запоминае
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,7 +26,7 @@ from ..multiple_response import is_multiple, response_options
 from ..report_settings import resolved_report_settings
 from ..waves import wave_view
 from .builder import build_topline_artifacts, counts_report_data
-from .data import prepare_report_data
+from .data import ReportData, prepare_report_data, validate_report_questions
 from .excel_layout import banner_blocks, write_topline
 from .models import ReportError, StatisticalAuditEntry
 from .recording import (
@@ -71,6 +72,41 @@ def build_live_table(
     """
     live = _live_project(project, questions, banner_id, blocks, filter_id, overrides=overrides)
     data = prepare_report_data(path, live, columns=_needed_columns(live))
+    return _render_live_table(live, data, data.questions, sheet)
+
+
+@dataclass(frozen=True)
+class LiveTableBatch:
+    project: dict[str, Any]
+    data: ReportData
+    questions_by_code: dict[str, dict[str, Any]]
+
+    def render(self, questions: list[str]) -> dict[str, Any]:
+        chosen = [self.questions_by_code[code] for code in dict.fromkeys(questions)]
+        validate_report_questions(self.data.frame, chosen, self.data.variables)
+        return _render_live_table(self.project, self.data, chosen, "main")
+
+
+def prepare_live_tables(
+    path: str | Path,
+    project: dict[str, Any],
+    *,
+    question_sets: list[list[str]],
+    banner_id: str | None,
+    filter_id: str | None,
+) -> LiveTableBatch:
+    """Read the common source, filter, banner and weights once for multiple sections."""
+    questions = list(dict.fromkeys(code for group in question_sets for code in group))
+    live = _live_project(project, questions, banner_id, None, filter_id)
+    data = prepare_report_data(
+        path, live, columns=_needed_columns(live), validate_questions=False,
+    )
+    return LiveTableBatch(live, data, {question["code"]: question for question in data.questions})
+
+
+def _render_live_table(
+    live: dict[str, Any], data: ReportData, chosen: list[dict[str, Any]], sheet: str,
+) -> dict[str, Any]:
     counts = sheet == "counts"
     if counts:
         data = counts_report_data(data)
@@ -78,7 +114,6 @@ def build_live_table(
     valid = sheet == "filter"
     # Режим экрана меняет знаменатель, а не состав выбранных вопросов.
     # Отбор вопросов для листа topline_filter остаётся в сборщике книги.
-    chosen = data.questions
     entries: list[StatisticalAuditEntry] = []
     positions = write_topline(
         recording,
@@ -129,6 +164,7 @@ def export_live_table(
     filter_id: str | None = None,
     overrides: dict[str, dict[str, Any]] | None = None,
     counts_sheet: bool = False,
+    valid_view: bool = False,
 ) -> tuple[bytes, str]:
     """Книга по раскладке экрана — тем же сборщиком и в том же стиле.
 
@@ -148,7 +184,9 @@ def export_live_table(
     )
     if counts_sheet:
         live["configuration"]["report_settings"]["counts_sheet"] = True
-    artifacts = build_topline_artifacts(path, live)
+    artifacts = build_topline_artifacts(
+        path, live, include_all_valid_questions=valid_view and questions is not None,
+    )
     return artifacts.xlsx, artifacts.statistics_txt
 
 

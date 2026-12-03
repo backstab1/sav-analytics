@@ -80,6 +80,7 @@ const TablesSection = (() => {
   let variables = [];
   let byCode = new Map();
   let projectId = null;
+  let projectGeneration = null;
   let filters = [];
   // Таблица пересчитывается, только когда раздел виден; изменения,
   // пришедшие в скрытый раздел, помечают её устаревшей до показа.
@@ -115,14 +116,19 @@ const TablesSection = (() => {
     variables = next;
     byCode = new Map(next.map(item => [item.code, item]));
     const nextProject = context.projectId || null;
-    if (nextProject !== projectId) {
+    const generation = ProjectState.generation;
+    if (nextProject !== projectId || generation !== projectGeneration) {
       // Другой проект: недописанная правка прежнего уже не его.
       window.clearTimeout(saveTimer);
       saveTimer = null;
+      saving = null;
       currentReportId = null;
       loadedKey = null;
+      requestToken += 1;
+      wrap.classList.remove("loading");
     }
     projectId = nextProject;
+    projectGeneration = generation;
     filters = context.filters || [];
     banners = context.banners || [];
     reports = context.tableReports || [];
@@ -309,9 +315,11 @@ const TablesSection = (() => {
   // Записать раскладку сейчас. Первая содержательная правка в проекте без
   // таблиц заводит «Таблицу 1»: работа не пропадает при перезагрузке.
   async function flushSave() {
+    const generation = projectGeneration;
     window.clearTimeout(saveTimer);
     saveTimer = null;
     if (saving) await saving;
+    if (generation !== ProjectState.generation) return;
     const payload = layoutPayload();
     const key = JSON.stringify(payload);
     if (!projectId || key === savedLayout) return;
@@ -321,12 +329,13 @@ const TablesSection = (() => {
     }
     let saved = false;
     const base = `/api/projects/${projectId}/tables/reports`;
-    saving = (async () => {
+    const pending = (async () => {
       setReportState("Сохраняем…");
       try {
         const project = currentReportId
           ? await tablesRequest(`${base}/${currentReportId}`, "PUT", payload)
           : await tablesRequest(base, "POST", payload);
+        if (generation !== ProjectState.generation) return;
         acceptReports(project);
         if (!currentReportId) currentReportId = reports.at(-1)?.id || null;
         rememberReport();
@@ -335,15 +344,18 @@ const TablesSection = (() => {
         saved = true;
         setReportState("");
       } catch (error) {
-        setReportState("Не сохранено", error.message);
+        if (generation === ProjectState.generation) setReportState("Не сохранено", error.message);
       } finally {
-        saving = null;
-        renderReportControl();
+        if (generation === ProjectState.generation) {
+          saving = null;
+          renderReportControl();
+        }
       }
     })();
-    await saving;
+    saving = pending;
+    await pending;
     // Правки, сделанные во время записи, уходят следующей.
-    if (saved) scheduleSave();
+    if (saved && generation === ProjectState.generation) scheduleSave();
   }
 
   async function reportAction(run) {
@@ -1181,6 +1193,8 @@ const TablesSection = (() => {
   }
 
   async function renderGrid() {
+    const token = ++requestToken;
+    const generation = projectGeneration;
     if (!wrap.offsetParent) {
       stale = true;
       return;
@@ -1193,10 +1207,10 @@ const TablesSection = (() => {
       return;
     }
     if (!layout.rows.length) {
+      wrap.classList.remove("loading");
       renderEmpty("Отметьте вопросы в «Строках» слева — таблица соберётся сама.");
       return;
     }
-    const token = ++requestToken;
     const request = tableRequest();
     wrap.classList.add("loading");
     if (!lastTable) wrap.innerHTML = '<div class="bld-empty"><p>Считаем…</p></div>';
@@ -1213,12 +1227,12 @@ const TablesSection = (() => {
       }
       table = payload;
     } catch (error) {
-      if (token !== requestToken) return;
+      if (token !== requestToken || generation !== ProjectState.generation) return;
       wrap.classList.remove("loading");
       renderEmpty(error.message);
       return;
     }
-    if (token !== requestToken) return;
+    if (token !== requestToken || generation !== ProjectState.generation) return;
     wrap.classList.remove("loading");
     renderTable(table);
   }
@@ -2125,5 +2139,8 @@ const TablesSection = (() => {
     layout.rows = codes.filter(code => byCode.get(code)?.canRow);
     render();
   }
-  return { setVariables, activate, selectQuestions };
+  return {
+    setVariables, activate, selectQuestions,
+    flushPending() { return saving !== null || saveTimer !== null ? flushSave() : null; },
+  };
 })();

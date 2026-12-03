@@ -16,9 +16,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
+
+from sqlalchemy.engine import Connection
 
 from ..actor import Actor, bind_actor, reset_actor
 from .queue import JobQueue
@@ -106,6 +109,24 @@ class JobContext:
     def project_id(self) -> str | None:
         return self.job["project_id"]
 
+    @property
+    def attempt(self) -> int:
+        return int(self.job["attempts"])
+
+    @contextmanager
+    def publication(self) -> Iterator[None]:
+        self.check()
+        with self.queue.publication(self.job["id"], self.worker_id, self.attempt) as verdict:
+            self._note(verdict)
+            self.check()
+            yield
+
+    def check_publication(self, connection: Connection) -> None:
+        self._note(self.queue.publication_status(
+            connection, self.job["id"], self.worker_id, self.attempt,
+        ))
+        self.check()
+
     def progress(self, completed: int, total: int, stage: str) -> None:
         """Сообщить прогресс; бросает `JobStopped`, если задание остановлено."""
         self.check()
@@ -123,6 +144,7 @@ class JobContext:
             completed=completed,
             total=total,
             stage=stage,
+            attempt=self.attempt,
         )
         self._note(verdict)
         self.check()
@@ -154,6 +176,7 @@ def run_job(
     if handler is None:
         queue.fail(
             job["id"], worker_id,
+            attempt=job["attempts"],
             error=f"Неизвестный вид задания: {job['kind']}.", code="JOB_UNKNOWN_KIND",
         )
         return "failed"
@@ -165,7 +188,9 @@ def run_job(
         while not beating.wait(interval):
             try:
                 context._note(
-                    queue.heartbeat(job["id"], worker_id, lease_seconds=lease_seconds)
+                    queue.heartbeat(
+                        job["id"], worker_id, lease_seconds=lease_seconds, attempt=context.attempt,
+                    )
                 )
             except Exception:  # noqa: BLE001 — пульс не должен ронять задание
                 logger.warning("Job heartbeat failed", exc_info=True,
@@ -183,7 +208,8 @@ def run_job(
         return _stopped(queue, job, worker_id, stop.reason)
     except JobFailure as exc:
         return queue.fail(
-            job["id"], worker_id, error=str(exc), code=exc.code, retryable=exc.retryable
+            job["id"], worker_id, error=str(exc), code=exc.code, retryable=exc.retryable,
+            attempt=context.attempt,
         )
     except Exception:
         logger.exception(
@@ -192,24 +218,26 @@ def run_job(
                    "project_id": job.get("project_id")},
         )
         return queue.fail(
-            job["id"], worker_id, error=handler.failure_message, code=handler.failure_code
+            job["id"], worker_id, error=handler.failure_message, code=handler.failure_code,
+            attempt=context.attempt,
         )
     finally:
         beating.set()
         reset_actor(token)
-    queue.complete(job["id"], worker_id, result or {})
-    return "complete"
+    completed = queue.complete(job["id"], worker_id, result or {}, attempt=context.attempt)
+    return "complete" if completed else "lost"
 
 
 def _stopped(queue: JobQueue, job: dict[str, Any], worker_id: str, reason: str) -> str:
     if reason == "cancel":
-        queue.cancelled(job["id"], worker_id)
+        queue.cancelled(job["id"], worker_id, attempt=job["attempts"])
         return "cancelled"
     if reason == "timeout":
         queue.fail(
             job["id"], worker_id,
             error="Задание выполнялось дольше допустимого и остановлено.",
             code="JOB_TIMEOUT",
+            attempt=job["attempts"],
         )
         return "failed"
     # Аренду забрали: итог запишет тот, кто взял задание после нас.

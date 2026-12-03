@@ -308,18 +308,12 @@ def report_formats(workbook: Any, settings: dict[str, Any] | None = None) -> Rep
     )
 
 
-def result_format(
-    formats: ReportFormats,
-    family: str,
+def result_marks(
     base: int,
     result: StatisticalTestResult | None,
     settings: dict[str, Any],
-    wave_result: StatisticalTestResult | None = None,
-    *,
-    separated: bool = False,
-    derived: bool = False,
-    extra_decimal: bool = False,
-) -> Any:
+    wave_result: StatisticalTestResult | None,
+) -> tuple[bool, str | None, str | None]:
     small = 0 < base < settings["minimum_base"]
     direction = None
     if not small and result is not None and result.significant:
@@ -329,12 +323,4 @@ def result_format(
     if wave_result is not None and wave_result.significant:
         if wave_result.direction in {"higher", "lower"}:
             wave = wave_result.direction
-    return formats.value(
-        family,
-        direction=direction,
-        small=small,
-        wave=wave,
-        separated=separated,
-        derived=derived,
-        extra_decimal=extra_decimal,
-    )
+    return small, direction, wave

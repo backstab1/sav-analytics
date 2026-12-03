@@ -996,6 +996,11 @@ def source_lines(project: dict[str, Any], configuration: dict[str, Any]) -> list
     source = project.get("source") or {}
     return [
         f"SHA-256 исходного SAV: {source.get('sha256') or 'не записан'}",
+        *(
+            [f"SHA-256 рабочего SAV: {source['dataset_sha256']}"]
+            if source.get("dataset_sha256") and source["dataset_sha256"] != source.get("sha256")
+            else []
+        ),
         f"Ревизия конфигурации: {configuration.get('revision', 'не записана')}",
         f"Версия приложения: {__version__}",
     ]

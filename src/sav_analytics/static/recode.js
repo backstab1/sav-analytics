@@ -572,7 +572,7 @@ async function deleteRecoding() {
   const recodeError = document.querySelector("#recode-error");
   try {
     recodePreviewCache.delete(recodePreviewKey(currentRecodingId));
-    currentProject = await api(`/api/projects/${currentProject.id}/recodings/${currentRecodingId}`, { method: "DELETE" });
+    ProjectState.accept(await api(`/api/projects/${currentProject.id}/recodings/${currentRecodingId}`, { method: "DELETE" }));
     closeRecoding();
     renderProject();
     showToast("Перекодировка удалена");
@@ -736,11 +736,11 @@ document.querySelector("#recode-form").addEventListener("submit", async event =>
       ? `/api/projects/${currentProject.id}/recodings/${currentRecodingId}`
       : `/api/projects/${currentProject.id}/recodings`;
     const method = currentRecodingId ? "PUT" : "POST";
-    currentProject = await api(url, {
+    ProjectState.accept(await api(url, {
       method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }));
     if (!currentRecodingId) {
       currentRecodingId = configuredRecodings().find(item => item.code === payload.code)?.id;
     }

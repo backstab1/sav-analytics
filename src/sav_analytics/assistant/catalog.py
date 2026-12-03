@@ -225,7 +225,8 @@ class Catalog:
             raise ToolInputError(f"Переменной {variable} нет в массиве.")
         try:
             return suggest_ranges(
-                self.repository.source_path(self.project_id), source, method, int(groups), project
+                self.repository.source_path(self.project_id, project),
+                source, method, int(groups), project
             )
         except RecodingError as exc:
             raise ToolInputError(str(exc)) from exc

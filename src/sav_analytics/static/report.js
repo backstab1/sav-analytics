@@ -480,11 +480,11 @@ function patchReportSettings(partial, options = {}) {
 
 async function sendReportSettings(partial, { toast = null } = {}) {
   const payload = reportSettingsPayload({ ...configuredReportSettings(), ...partial });
-  currentProject = await api(`/api/projects/${currentProject.id}/report-settings`, {
+  ProjectState.accept(await api(`/api/projects/${currentProject.id}/report-settings`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+  }));
   renderProject();
   if (toast) showToast(toast);
   return currentProject;
@@ -692,14 +692,14 @@ async function declareSelectedWeight() {
   errorBox.hidden = true;
   setBusy(button, true, "Объявляем…");
   try {
-    currentProject = await api(
+    ProjectState.accept(await api(
       `/api/projects/${currentProject.id}/questions/${encodeURIComponent(question.code)}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: "weight" }),
       }
-    );
+    ));
     renderProject();
     // Объявление — половина действия: аналитик хотел этот вес, поэтому он сразу
     // выбирается, а рядом показывается разбор распределения.

@@ -302,7 +302,11 @@ def test_questionnaire_applied_to_an_existing_excel_project(
     assert questions["Q5"]["label"] == LONG_QUESTION.strip()
     # Правка аналитика сильнее анкеты.
     assert questions["Q2"]["label"] == "Возраст"
-    assert (client.repository.root / project["id"] / "survey_schema.json").is_file()
+    files = client.repository.source_path(project["id"], updated).parent
+    assert (files / "survey_schema.json").is_file()
+    assert (files / "original.xlsx").is_file()
+    assert updated["source"]["sha256"] == project["source"]["sha256"]
+    assert updated["source"]["dataset_sha256"] != project["source"]["dataset_sha256"]
     # Исходник — по-прежнему загруженный Excel.
     original = client.get(f"/api/projects/{project['id']}/source")
     assert original.content == (tmp_path / "export.xlsx").read_bytes()
