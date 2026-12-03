@@ -20,6 +20,8 @@ function openWeight(weightId = null) {
   document.querySelector("#weight-method").value = weight?.method || "raking";
   document.querySelector("#weight-population").value = weight?.population_size ?? "";
   renderWeightBaseOptions(weight?.base_weight || "");
+  document.querySelector("#weight-options").open = false;
+  renderWeightOptionsSummary();
   savedWeightCells = weight?.cells || [];
   document.querySelector("#weight-cell-list").innerHTML = "";
   const list = document.querySelector("#weight-dimension-list");
@@ -98,7 +100,7 @@ function weightMethod() {
 const WEIGHT_METHODS = {
   raking: {
     kicker: "Raking / IPF",
-    note: "Подгоняет маргинальные распределения по очереди, пока все не сойдутся.",
+    note: "Последовательно подгоняет распределение каждой переменной к заданным долям.",
     trimming: "Обрезать экстремумы поправки и подогнать цели заново",
   },
   greg: {
@@ -282,6 +284,19 @@ function renderWeightTrimming() {
   document.querySelector("#weight-bound-fields").hidden = !enabled;
 }
 
+function renderWeightOptionsSummary() {
+  const start = document.querySelector("#weight-base").value;
+  const population = document.querySelector("#weight-population").valueAsNumber;
+  const lower = document.querySelector("#weight-lower").valueAsNumber;
+  const upper = document.querySelector("#weight-upper").valueAsNumber;
+  const bounds = document.querySelector("#weight-trimming").checked
+    ? `Границы ×${formatWeightNumber(lower)}–${formatWeightNumber(upper)}` : "Без ограничений";
+  const summary = [bounds];
+  if (start) summary.push(`От ${start}`);
+  if (population) summary.push(`Проекция на ${population.toLocaleString("ru-RU")}`);
+  document.querySelector("#weight-options-summary").textContent = summary.join(" · ");
+}
+
 // Источник измерения — переменная SAV или сохранённая перекодировка. У
 // перекодировки значение опции `recoding:<id>`, цели — её категории по номеру.
 function weightSourceOptions(dimension = {}) {
@@ -326,7 +341,9 @@ function addWeightDimension(dimension = {}) {
   }
   const element = document.createElement("div");
   element.className = "weight-dimension dim";
-  element.innerHTML = `<div class="dim-head"><div class="weight-dimension-source-field"><span>Переменная</span><select class="weight-dimension-source" aria-label="Переменная целевого распределения">${weightSourceOptions(dimension)}</select></div><span class="sum" aria-live="polite"></span><button class="del" type="button" data-remove-weight-dimension title="Удалить распределение" aria-label="Удалить распределение">×</button></div><div class="weight-targets"></div>`;
+  element.innerHTML = `<div class="dim-head"><div class="weight-dimension-source-field"><span>Переменная</span><select class="weight-dimension-source" aria-label="Переменная целевого распределения">${weightSourceOptions(dimension)}</select></div><span class="sum" aria-live="polite"></span><button class="del" type="button" data-remove-weight-dimension title="Удалить распределение" aria-label="Удалить распределение">×</button></div>
+    <div class="weight-target-head" aria-hidden="true"><span>Категория</span><span>Цель, %</span></div><div class="weight-targets"></div>`;
+  enhanceVariableSelect(element.querySelector(".weight-dimension-source"), () => markInspectorDirty(weightEditor));
   document.querySelector("#weight-dimension-list").append(element);
   renderWeightTargets(element, dimension.targets || []);
 }
@@ -338,7 +355,7 @@ function renderWeightTargets(element, savedTargets = []) {
     const saved = savedTargets.find(target => target.values.some(value => String(value) === String(item.value)));
     const encoded = escapeAttribute(JSON.stringify(item.value));
     const percent = saved?.percent ?? equalTarget;
-    return `<label class="weight-target t-row" data-value="${encoded}"><span class="lbl" title="${escapeAttribute(item.label)}">${escapeHtml(item.label)}</span><span class="t-track" aria-hidden="true"><span class="t-fill" style="width:${Math.min(100, Math.max(0, Number(percent)))}%"></span></span><input type="number" min="0.0001" max="100" step="0.0001" value="${percent}" aria-label="Цель для ${escapeAttribute(item.label)}, процентов" required /></label>`;
+    return `<label class="weight-target t-row" data-value="${encoded}"><span class="lbl">${escapeHtml(item.label)}</span><span class="t-track" aria-hidden="true"><span class="t-fill" style="width:${Math.min(100, Math.max(0, Number(percent)))}%"></span></span><input type="number" min="0.0001" max="100" step="0.0001" value="${percent}" aria-label="Цель для ${escapeAttribute(item.label)}, процентов" required /></label>`;
   }).join("");
   updateWeightDimensionStatus(element);
 }
@@ -467,6 +484,13 @@ document.querySelector("#add-weight-dimension").addEventListener("click", () => 
 document.querySelector("#delete-weight").addEventListener("click", (...args) => deleteWeight(...args));
 document.querySelector("#refresh-weight-preview").addEventListener("click", (...args) => loadWeightPreview(...args));
 document.querySelector("#weight-trimming").addEventListener("change", (...args) => renderWeightTrimming(...args));
+const weightOptions = document.querySelector("#weight-options");
+weightOptions.addEventListener("input", renderWeightOptionsSummary);
+weightOptions.addEventListener("change", renderWeightOptionsSummary);
+weightOptions.addEventListener("invalid", () => { weightOptions.open = true; }, true);
+weightOptions.addEventListener("toggle", () => {
+  if (weightOptions.open) weightOptions.scrollIntoView({ block: "nearest" });
+});
 
 /* ---------------- Измерения и цели ---------------- */
 
@@ -484,6 +508,9 @@ document.querySelector("#weight-dimension-list").addEventListener("change", even
 });
 document.querySelector("#weight-method").addEventListener("change", () => renderWeightMethod());
 document.querySelector("#weight-template").addEventListener("click", () => { void downloadWeightTemplate(); });
+document.querySelector("#weight-upload-targets").addEventListener("click", () => {
+  document.querySelector("#weight-targets-file").click();
+});
 document.querySelector("#weight-targets-file").addEventListener("change", event => {
   const [file] = event.target.files;
   event.target.value = "";

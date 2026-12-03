@@ -877,6 +877,15 @@ def test_banner_crud_and_nested_preview(tmp_path: Path) -> None:
             assert preview.json()["columns"][0]["label"] == "Total"
             assert len(preview.json()["columns"]) == 5
 
+            current = banner.json()["configuration"]
+            draft = client.post(
+                f"/api/projects/{project_id}/banners/preview",
+                json={"name": "Черновик", "blocks": current["banners"][0]["blocks"]},
+            )
+            assert draft.status_code == 200
+            assert draft.json()["columns"] == preview.json()["columns"]
+            assert client.get(f"/api/projects/{project_id}").json()["configuration"] == current
+
             second = client.post(
                 f"/api/projects/{project_id}/banners",
                 json={

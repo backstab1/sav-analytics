@@ -13,6 +13,9 @@ async function loadBannerCategories(details) {
     return;
   }
   if (list.dataset.source === select.value) return;
+  const request = Symbol();
+  list.categoryRequest = request;
+  const isCurrent = () => list.isConnected && list.categoryRequest === request;
   list.innerHTML = '<p class="muted">Считаем…</p>';
   try {
     const options = await api(`/api/projects/${currentProject.id}/banners/source-categories`, {
@@ -20,6 +23,7 @@ async function loadBannerCategories(details) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(parseBannerSource(select.value)),
     });
+    if (!isCurrent()) return;
     const settings = block.bannerCategories[level] || [];
     const byKey = new Map(options.categories.map(item => [item.key, item]));
     const ordered = [
@@ -46,7 +50,9 @@ async function loadBannerCategories(details) {
       : "";
     list.classList.toggle("mergeable", mergeable);
     list.innerHTML = rows ? rows + merge : '<p class="muted">Категорий нет.</p>';
+    list.dataset.initialOrder = ordered.map(item => item.key).join("\n");
   } catch (error) {
+    if (!isCurrent()) return;
     list.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
   }
 }
@@ -72,12 +78,7 @@ function collectBannerCategories(block, level) {
 document.querySelector("#banner-block-list").addEventListener("toggle", event => {
   const details = event.target;
   if (!details.matches?.(".banner-categories") || !details.open) return;
-  void loadBannerCategories(details).then(() => {
-    const list = details.querySelector(".banner-category-list");
-    if (list.dataset.initialOrder === undefined) {
-      list.dataset.initialOrder = [...list.querySelectorAll(".banner-category")].map(row => row.dataset.key).join("\n");
-    }
-  });
+  void loadBannerCategories(details);
 }, true);
 
 document.querySelector("#banner-block-list").addEventListener("click", event => {
@@ -111,6 +112,7 @@ document.querySelector("#banner-block-list").addEventListener("change", event =>
   block.bannerCategories[level] = null;
   const details = block.querySelectorAll(".banner-categories")[level];
   const list = details.querySelector(".banner-category-list");
+  list.categoryRequest = null;
   list.innerHTML = "";
   delete list.dataset.source;
   delete list.dataset.initialOrder;
@@ -163,28 +165,57 @@ function bannerSourceLabel(source) {
   return configuredRecodings().find(item => item.id === source.ref)?.name || source.ref;
 }
 
-async function loadBannerPreview() {
-  if (!currentProject || !currentBannerId) return;
-  const container = document.querySelector("#banner-preview");
-  container.innerHTML = '<p class="muted">Считаем…</p>';
+let bannerPreviewRequest = 0;
+
+function bannerPreviewMessage(message) {
+  document.querySelector("#banner-preview-count").textContent = "";
+  document.querySelector("#banner-preview").innerHTML = `<p class="muted">${escapeHtml(message)}</p>`;
+}
+
+function bannerDraft() {
+  return {
+    name: document.querySelector("#banner-name").value.trim(),
+    blocks: collectBannerBlocks(),
+  };
+}
+
+async function loadBannerPreview({ reveal = false } = {}) {
+  if (!currentProject || bannerEditor.hidden) return;
+  const projectId = currentProject.id;
+  const request = ++bannerPreviewRequest;
+  const isCurrent = () => request === bannerPreviewRequest
+    && currentProject?.id === projectId && !bannerEditor.hidden;
+  bannerPreviewMessage("Считаем…");
   try {
-    const preview = await api(`/api/projects/${currentProject.id}/banners/${currentBannerId}/preview`);
-    container.innerHTML = renderBannerPreview(preview);
+    const preview = await api(`/api/projects/${projectId}/banners/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bannerDraft()),
+    });
+    if (isCurrent()) document.querySelector("#banner-preview").innerHTML = renderBannerPreview(preview);
   } catch (error) {
-    container.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+    if (isCurrent()) bannerPreviewMessage(error.message);
+  }
+  if (reveal && isCurrent()) {
+    bannerEditor.querySelector(".banner-preview-section").scrollIntoView({ block: "nearest" });
   }
 }
 
 function renderBannerPreview(preview) {
   const minimumBase = configuredReportSettings().minimum_base;
-  document.querySelector("#banner-preview-count").textContent = `${preview.columns.length} колонок`;
+  document.querySelector("#banner-preview-count").textContent =
+    plural(preview.columns.length, "колонка", "колонки", "колонок");
   // Перекрытие multiple в баннере видно числом до отчёта, а не по буквам в нём.
   const overlaps = (preview.overlaps || []).map(item => `
     <p class="banner-overlap">«${escapeHtml(item.block)}»: колонки пересекаются у ${item.respondents.toLocaleString("ru-RU")} респондентов — внутри блока сравнение только с остальными, без попарных букв.</p>`).join("");
+  let previousBlock = null;
   return `${overlaps}<div class="col-preview">${preview.columns.map((column, index) => {
-    const label = index === 0 ? "Total" : `${column.block ? `${column.block} · ` : ""}${column.label}`;
+    const heading = index > 0 && previousBlock !== column.block_index
+      ? `<h4 class="banner-preview-block">${escapeHtml(column.block)}</h4>` : "";
+    previousBlock = column.block_index;
+    const label = column.path?.join(" → ") || column.label;
     const smallBase = column.base > 0 && column.base < minimumBase;
-    return `<div class="col-line ${index === 0 ? "total" : ""} ${smallBase ? "small-base" : ""}"><span title="${escapeAttribute(label)}">${escapeHtml(label)}</span><em>База ${column.base.toLocaleString("ru-RU")}</em></div>`;
+    return `${heading}<div class="col-line ${index === 0 ? "total" : ""} ${smallBase ? "small-base" : ""}"><span>${escapeHtml(label)}</span><em>База ${column.base.toLocaleString("ru-RU")}</em></div>`;
   }).join("")}</div>`;
 }
 
@@ -210,7 +241,7 @@ document.querySelector("#add-banner-block").addEventListener("click", () => {
   setBannerFormDirty(true);
 });
 document.querySelector("#delete-banner").addEventListener("click", (...args) => deleteBanner(...args));
-document.querySelector("#refresh-banner-preview").addEventListener("click", (...args) => loadBannerPreview(...args));
+document.querySelector("#refresh-banner-preview").addEventListener("click", () => loadBannerPreview({ reveal: true }));
 
 /* ---------------- Блоки и отметка изменений ---------------- */
 
@@ -223,8 +254,12 @@ document.querySelector("#banner-block-list").addEventListener("click", event => 
 });
 
 const bannerForm = document.querySelector("#banner-form");
-bannerForm.addEventListener("input", () => setBannerFormDirty(true));
-bannerForm.addEventListener("change", () => setBannerFormDirty(true));
+bannerForm.addEventListener("input", event => {
+  if (!event.target.matches(".variable-select-search")) setBannerFormDirty(true);
+});
+bannerForm.addEventListener("change", event => {
+  if (!event.target.matches(".variable-select-search")) setBannerFormDirty(true);
+});
 
 /* ---------------- Сохранение ---------------- */
 
@@ -233,17 +268,13 @@ document.querySelector("#banner-form").addEventListener("submit", async event =>
   const saveButton = document.querySelector("#save-banner");
   const bannerError = document.querySelector("#banner-error");
   bannerError.hidden = true;
-  let blocks;
+  let payload;
   try {
-    blocks = collectBannerBlocks();
+    payload = bannerDraft();
   } catch (error) {
     showError(bannerError, error);
     return;
   }
-  const payload = {
-    name: document.querySelector("#banner-name").value.trim(),
-    blocks,
-  };
   setBusy(saveButton, true, "Сохраняем…");
   try {
     const url = currentBannerId
@@ -260,7 +291,6 @@ document.querySelector("#banner-form").addEventListener("submit", async event =>
     markInspectorClean(bannerEditor);
     renderProject();
     openBanner(currentBannerId);
-    await loadBannerPreview();
     showToast("Баннер сохранён");
   } catch (error) {
     showError(bannerError, error);
@@ -311,10 +341,8 @@ function openBanner(bannerId = null) {
   else addBannerBlock();
   document.querySelector("#delete-banner").hidden = !banner;
   document.querySelector("#banner-error").hidden = true;
-  document.querySelector("#banner-preview-count").textContent = "";
-  document.querySelector("#banner-preview").innerHTML = banner
-    ? '<p class="muted">Считаем…</p>'
-    : '<p class="muted">Сохраните баннер для расчёта.</p>';
+  bannerPreviewRequest += 1;
+  bannerPreviewMessage("Нажмите «Пересчитать», чтобы увидеть колонки и базы.");
   setBannerFormDirty(false);
   renderTable();
   if (banner) loadBannerPreview();
@@ -323,6 +351,7 @@ function openBanner(bannerId = null) {
 function closeBanner() {
   if (bannerFormDirty && !confirm("Есть несохранённые изменения. Закрыть редактор без сохранения?")) return;
   setBannerFormDirty(false);
+  bannerPreviewRequest += 1;
   bannerEditor.hidden = true;
   currentBannerId = null;
   renderTable();
@@ -333,6 +362,10 @@ function setBannerFormDirty(dirty) {
   const warning = document.querySelector("#banner-unsaved-warning");
   warning.hidden = !dirty;
   document.querySelector("#save-banner").classList.toggle("has-unsaved-changes", dirty);
+  if (dirty) {
+    bannerPreviewRequest += 1;
+    bannerPreviewMessage("Шапка изменилась. Нажмите «Пересчитать», чтобы обновить колонки и базы.");
+  }
 }
 
 function addBannerBlock(block = {}) {
@@ -340,11 +373,12 @@ function addBannerBlock(block = {}) {
   const second = block.sources?.[1];
   const element = document.createElement("div");
   element.className = "banner-block block-row";
-  element.innerHTML = `<div class="banner-block-head block-row-head"><input class="banner-block-label" placeholder="Название блока — необязательно" value="${escapeAttribute(block.label || "")}" /><button class="del" type="button" data-remove-banner-block title="Удалить блок" aria-label="Удалить блок">×</button></div><div class="block-lvls"><label>Первый уровень<select class="banner-source-first">${bannerSourceOptions(first, false)}</select></label><label>Второй уровень<select class="banner-source-second">${bannerSourceOptions(second, true)}</select></label></div>
+  element.innerHTML = `<div class="banner-block-head block-row-head"><input class="banner-block-label" placeholder="Название блока — необязательно" value="${escapeAttribute(block.label || "")}" /><button class="del" type="button" data-remove-banner-block title="Удалить блок" aria-label="Удалить блок">×</button></div><div class="block-lvls"><div class="banner-source-field"><span>Первый уровень</span><select class="banner-source-first" aria-label="Первый уровень">${bannerSourceOptions(first, false)}</select></div><div class="banner-source-field"><span>Второй уровень</span><select class="banner-source-second" aria-label="Второй уровень">${bannerSourceOptions(second, true)}</select></div></div>
     <details class="banner-categories" data-level="0"><summary>Категории первого уровня</summary><div class="banner-category-list"></div></details>
     <details class="banner-categories" data-level="1" ${second ? "" : "hidden"}><summary>Категории второго уровня</summary><div class="banner-category-list"></div></details>`;
   // Сохранённые настройки категорий живут на блоке, пока список не открыли:
   // неоткрытый список не должен их терять при сохранении.
   element.bannerCategories = [first?.categories || null, second?.categories || null];
+  element.querySelectorAll("select").forEach(select => enhanceVariableSelect(select));
   document.querySelector("#banner-block-list").append(element);
 }
