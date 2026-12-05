@@ -1,17 +1,8 @@
 name: Развёртывание
 
-# Образ собирается на каждый коммит в main и публикуется в GHCR с тегом
-# коммита. Развёртывание — вручную: сначала staging, затем production тем
-# же тегом. Откат — запуск с прежним тегом (docs/operations.md).
-#
-# Нужно в настройках репозитория, для каждого окружения (staging,
-# production): секреты DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY и
-# DEPLOY_KNOWN_HOSTS; на сервере — каталог /opt/sav-analytics с compose.yaml,
-# .env и deploy/deploy.sh из этого репозитория.
-
+# CI публикует образы, которые собрал, просканировал и запустил.
+# Ручной деплой разрешён только по записи успешного CI для main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -20,48 +11,71 @@ on:
         options: [staging, production]
         default: staging
       tag:
-        description: Тег образа (sha коммита); пусто — текущий коммит
+        description: Полный SHA коммита main; пусто — текущий коммит
         required: false
 
 permissions:
   contents: read
-  packages: write
-
-env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  actions: read
 
 jobs:
-  image:
-    name: Образ в GHCR
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:main
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   deploy:
     name: Развернуть ${{ inputs.environment }}
-    if: github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
     steps:
+      - name: Найти digest образов из успешного CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.tag || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Нужен полный SHA коммита main." >&2; exit 1;
+          }
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --branch main --event push --commit "$REQUESTED_SHA" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          evidence=$(mktemp -d)
+          trap 'rm -rf "$evidence"' EXIT
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name sav-verified-image --dir "$evidence"
+          digest=$(cat "$evidence/sav-image-digest.txt")
+          postgres_digest=$(cat "$evidence/sav-postgres-digest.txt")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$postgres_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          pair=$(printf '%s\n%s\n' "$digest" "$postgres_digest" | sha256sum | cut -d ' ' -f 1)
+          {
+            printf 'VERIFIED_IMAGE=ghcr.io/%s@%s\n' "${GITHUB_REPOSITORY,,}" "$digest"
+            printf 'VERIFIED_POSTGRES_IMAGE=ghcr.io/%s@%s\n' "${GITHUB_REPOSITORY,,}" "$postgres_digest"
+            printf 'VERIFIED_PAIR=%s\n' "$pair"
+          } >> "$GITHUB_ENV"
+
+      - name: Подтвердить те же образы на staging
+        if: inputs.environment == 'production'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected="sav-staging-$VERIFIED_PAIR"
+          runs=$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name="$expected" -F per_page=100 \
+            --jq '.artifacts[] | select(.expired == false) | .workflow_run.id')
+          for run_id in $runs; do
+            [[ "$run_id" =~ ^[0-9]+$ ]] || continue
+            verified=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" \
+              --jq '.path == ".github/workflows/deploy.yml" and .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"')
+            if [[ "$verified" == "true" ]]; then exit 0; fi
+          done
+          echo "Для этой пары образов нет успешного деплоя staging." >&2
+          exit 1
       - name: Ключ SSH
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -71,10 +85,34 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Развернуть и проверить готовность
+        shell: bash
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
-          TAG: ${{ inputs.tag || github.sha }}
         run: |
-          ssh -i ~/.ssh/id_deploy "$USER@$HOST" \
-            "cd /opt/sav-analytics && ./deploy/deploy.sh '$IMAGE:$TAG'"
+          set -euo pipefail
+          [[ "$VERIFIED_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+          [[ "$VERIFIED_POSTGRES_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+          ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes \
+            -i ~/.ssh/id_deploy "$USER@$HOST" \
+            "sh -s -- '$VERIFIED_IMAGE' '$VERIFIED_POSTGRES_IMAGE'" <<'REMOTE'
+          set -eu
+          cd /opt/sav-analytics
+          export SAV_POSTGRES_IMAGE="$2"
+          test "$(docker compose config --images postgres)" = "$2"
+          ./deploy/deploy.sh "$1" "$2"
+          postgres=$(docker compose ps -q postgres)
+          test "$(docker inspect --type container --format '{{.Config.Image}}' "$postgres")" = "$2"
+          REMOTE
+
+      - name: Записать успешный деплой на staging
+        if: inputs.environment == 'staging'
+        run: printf '%s\n%s\n' "$VERIFIED_IMAGE" "$VERIFIED_POSTGRES_IMAGE" > sav-staging-image.txt
+      - name: Подтвердить допуск со staging
+        if: inputs.environment == 'staging'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sav-staging-${{ env.VERIFIED_PAIR }}
+          path: sav-staging-image.txt
+          if-no-files-found: error
+          retention-days: 90

@@ -13,8 +13,10 @@ from ..api_presentation import present
 from ..assistant.changes import RevertConflict
 from ..assistant.models import ChatModel, ModelError
 from ..assistant.service import AssistantError, AssistantService
+from ..jobs.runtime import JobFailure
 from ..repository import ProjectNotFoundError, ProjectRepository
 from ..settings import Settings
+from .ai import ai_refusal, guarded_model
 
 router = APIRouter(prefix="/api/projects/{project_id}/assistant", tags=["assistant"])
 
@@ -62,20 +64,17 @@ def send_message(
     settings: Annotated[Settings, Depends(get_settings)],
 ):
     service = _service(repository, project_id)
-    if not (repository.get(project_id).get("ai") or {}).get("enabled", True):
+    project = repository.get(project_id)
+    if model is None and (project.get("ai") or {}).get("enabled", True):
         return error_response(
-            request,
-            status_code=status.HTTP_409_CONFLICT,
-            error_code="AI_DISABLED",
-            detail="В этом проекте ИИ выключен. Включите его в меню проекта.",
-        )
-    if model is None:
-        return error_response(
-            request,
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            error_code="ASSISTANT_DISABLED",
+            request, status_code=503, error_code="ASSISTANT_DISABLED",
             detail="Ассистент не подключён: задайте провайдера модели в настройках сервера.",
         )
+    refusal = ai_refusal(request, project, model, settings)
+    if refusal is not None:
+        return refusal
+    assert model is not None
+    model = guarded_model(model, repository, project_id, project, settings)
     try:
         return service.send(
             message.text.strip(),
@@ -83,6 +82,8 @@ def send_message(
             model,
             settings.assistant_max_tool_calls,
         )
+    except JobFailure as exc:
+        return error_response(request, status_code=409, error_code=exc.code, detail=str(exc))
     except ModelError as exc:
         return error_response(
             request,

@@ -1,0 +1,18 @@
+# Allow only the files needed to build the application, PostgreSQL and backup images.
+# Do not send git history, local env/secrets, logs, surveys, or build outputs.
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!THIRD_PARTY_NOTICES.md
+!src/
+!src/**
+!deploy/
+!deploy/backup.Dockerfile
+!deploy/postgres.Dockerfile
+!scripts/
+!scripts/backup.sh
+!scripts/restore.sh
+**/__pycache__/
+**/*.py[cod]

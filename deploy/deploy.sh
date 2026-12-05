@@ -1,7 +1,7 @@
 #!/bin/sh
 # Развёртывание образа на сервере с автоматическим откатом (P6).
 #
-#   ./deploy/deploy.sh ghcr.io/backstab1/sav-analytics:<sha>
+#   ./deploy/deploy.sh <образ приложения> [образ PostgreSQL]
 #
 # 1. Тянет образ и запоминает текущий тег в .deployed-previous.
 # 2. Миграции базы — отдельным шагом (см. docs/operations.md, «Миграции и откат»).
@@ -10,6 +10,7 @@
 set -eu
 
 IMAGE=${1:?укажите образ с тегом}
+POSTGRES_IMAGE=${2:-}
 cd "$(dirname "$0")/.."
 CURRENT=$(cat .deployed-image 2>/dev/null || true)
 
@@ -45,8 +46,46 @@ rollback() {
     exit 1
 }
 
+prepare_postgres() {
+    container=$(docker compose ps -q postgres)
+    if [ -z "$POSTGRES_IMAGE" ]; then
+        if [ -n "$container" ] && [ -z "${SAV_POSTGRES_IMAGE:-}" ]; then
+            SAV_POSTGRES_IMAGE=$(docker inspect --type container --format '{{.Config.Image}}' "$container")
+            export SAV_POSTGRES_IMAGE
+        fi
+        return
+    fi
+
+    previous=
+    if [ -n "$container" ]; then
+        previous=$(docker inspect --type container --format '{{.Image}}' "$container")
+    fi
+    export SAV_POSTGRES_IMAGE="$POSTGRES_IMAGE"
+    if [ "$(docker compose config --images postgres)" != "$SAV_POSTGRES_IMAGE" ]; then
+        echo "Обновите compose.yaml на сервере до версии с SAV_POSTGRES_IMAGE." >&2
+        exit 1
+    fi
+    docker pull "$SAV_POSTGRES_IMAGE"
+    if docker compose up -d --no-build --pull never --wait --wait-timeout 120 postgres; then
+        return
+    fi
+    echo "PostgreSQL не стал готов. Миграции приложения не запущены." >&2
+    if [ -n "$previous" ]; then
+        rollback_image="sav-postgres:rollback-${previous#sha256:}"
+        if docker tag "$previous" "$rollback_image" &&
+            SAV_POSTGRES_IMAGE=$rollback_image docker compose up -d --no-build --pull never \
+                --wait --wait-timeout 120 postgres; then
+            echo "Восстановлен предыдущий образ PostgreSQL." >&2
+        else
+            echo "Предыдущий образ PostgreSQL не прошёл проверку готовности." >&2
+        fi
+    fi
+    exit 1
+}
+
 echo "Разворачиваем $IMAGE (сейчас: ${CURRENT:-нет})"
 docker pull "$IMAGE"
+prepare_postgres
 SAV_IMAGE=$IMAGE docker compose run --rm migrate
 if ! switch_to "$IMAGE"; then
     echo "Не удалось запустить сервисы нового образа." >&2

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pandas as pd
 import pyreadstat
@@ -465,7 +465,8 @@ class QuestionEditing(ProjectStore):
         return project
 
     def set_ai_settings(
-        self, project_id: UUID, *, enabled: bool | None, acknowledged: bool | None
+        self, project_id: UUID, *, enabled: bool | None, acknowledged: bool | None,
+        consent_profile: str | None = None,
     ) -> dict:
         """Выключатель ИИ проекта (решение 034). Живёт вне конфигурации: не
         входит ни в ключ кэша отчёта, ни в историю отмены."""
@@ -473,8 +474,17 @@ class QuestionEditing(ProjectStore):
         settings = project.setdefault("ai", {"enabled": True, "acknowledged": False})
         if enabled is not None:
             settings["enabled"] = enabled
-        if acknowledged is not None:
-            settings["acknowledged"] = acknowledged
+        if enabled is False or acknowledged is False:
+            settings["acknowledged"] = False
+            for key in ("consent_profile", "consent_project", "consent_id"):
+                settings.pop(key, None)
+        elif acknowledged is True and consent_profile is not None:
+            settings.update(
+                acknowledged=True,
+                consent_profile=consent_profile,
+                consent_project=str(project_id),
+                consent_id=str(uuid4()),
+            )
         self._write_project(project_id, project)
         return project
 

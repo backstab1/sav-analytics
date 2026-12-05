@@ -21,9 +21,9 @@ jobs:
     name: Линтер, типы и тесты
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -60,7 +60,7 @@ jobs:
 
       - name: Сохранить отчёты
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage-and-tests
           path: |
@@ -89,10 +89,11 @@ jobs:
       # (tests/conftest.py): проверяется production-диалект — SKIP LOCKED,
       # транзакции записи и миграции.
       SAV_ANALYTICS_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+      PSYCOPG_IMPL: python
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -116,7 +117,7 @@ jobs:
     name: Зависимости, скрипты и compose
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -139,9 +140,9 @@ jobs:
     name: Браузерный сценарий
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -161,22 +162,27 @@ jobs:
 
       - name: Сохранить трассировку упавшего сценария
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-trace
           path: playwright-artifacts/
           retention-days: 14
 
   docker:
-    name: Сборка образа
+    name: Linux-образы и проверка контейнеров
+    needs: [checks, postgres, security, browser]
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Собрать образ
-        uses: docker/build-push-action@v6
+      - name: Собрать образ приложения
+        id: app-image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: false
@@ -184,6 +190,29 @@ jobs:
           tags: sav-analytics:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Собрать образ резервного копирования
+        id: backup-image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/backup.Dockerfile
+          push: false
+          load: true
+          tags: sav-backup:ci
+          cache-from: type=gha,scope=backup
+          cache-to: type=gha,mode=max,scope=backup
+
+      - name: Собрать образ PostgreSQL
+        id: postgres-image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/postgres.Dockerfile
+          push: false
+          load: true
+          tags: sav-postgres:ci
+          no-cache: true
 
       - name: Процесс в образе — не root
         run: test "$(docker run --rm sav-analytics:ci id -u)" != "0"
@@ -195,6 +224,24 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+
+      - name: Сканирование образа резервного копирования
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: sav-backup:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+      - name: Сканирование образа PostgreSQL
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: sav-postgres:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
 
       - name: Проверить, что контейнер поднимается
         run: |
@@ -217,3 +264,94 @@ jobs:
           docker logs sav-analytics-ci >&2
           docker stop sav-analytics-ci
           exit 1
+
+      - name: Получить образ Caddy из конфигурации сервера
+        run: |
+          mkdir -p secrets && echo dummy > secrets/backup_passphrase && touch .env
+          export POSTGRES_PASSWORD=x SAV_DOMAIN=example.test
+          caddy_image=$(docker compose config --format json | jq -er '.services.proxy.image')
+          docker pull "$caddy_image"
+          echo "CADDY_IMAGE=$caddy_image" >> "$GITHUB_ENV"
+
+      - name: Проверить запуск PostgreSQL, переход на существующем томе и восстановление
+        env:
+          PREVIOUS_POSTGRES: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        run: bash scripts/check_backup_image.sh sav-backup:ci sav-postgres:ci sav-analytics:ci "$PREVIOUS_POSTGRES"
+
+      - name: Сохранить состав и лицензии проверенных образов
+        env:
+          APP_DIGEST: ${{ steps.app-image.outputs.digest }}
+          BACKUP_DIGEST: ${{ steps.backup-image.outputs.digest }}
+          POSTGRES_DIGEST: ${{ steps.postgres-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p image-inventory
+          git rev-parse HEAD > image-inventory/git-sha.txt
+          printf 'app %s\nbackup %s\npostgres %s\n' "$APP_DIGEST" "$BACKUP_DIGEST" "$POSTGRES_DIGEST" \
+            > image-inventory/build-digests.txt
+          for image in sav-analytics:ci sav-backup:ci sav-postgres:ci "$CADDY_IMAGE"; do
+            name=${image%%:*}
+            docker image inspect --format '{{.Id}} {{json .RepoDigests}} {{.Os}}/{{.Architecture}}' "$image" \
+              > "image-inventory/$name.identity.txt"
+            trivy image --image-src docker --format spdx-json --output "image-inventory/$name.spdx.json" "$image"
+          done
+          docker run --rm --network none sav-analytics:ci dpkg-query -W antiword \
+            > image-inventory/antiword.version.txt
+          docker run --rm --network none sav-analytics:ci cat /usr/share/doc/antiword/copyright \
+            > image-inventory/antiword.copyright.txt
+          docker run --rm --network none -i sav-analytics:ci python - \
+            < scripts/image_wheel_inventory.py > image-inventory/python-wheels.json
+
+      - name: Загрузить инвентарь проверенных образов
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sav-image-inventory
+          path: image-inventory/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Проверить маршруты и журнал Caddy при отказе API
+        run: bash scripts/check_proxy.sh "$CADDY_IMAGE"
+
+      - name: Вход в GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Опубликовать проверенные образы приложения и PostgreSQL
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPOSITORY,,}"
+          pushed=$(mktemp)
+          trap 'rm -f "$pushed"' EXIT
+          push_image() {
+            docker tag "$1" "$2"
+            docker push "$2" | tee "$pushed"
+            digest=$(awk '$2 == "digest:" {print $3}' "$pushed")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s\n' "$digest" > "$3"
+          }
+          push_image sav-postgres:ci "$image:postgres-$GITHUB_SHA" sav-postgres-digest.txt
+          push_image sav-analytics:ci "$image:$GITHUB_SHA" sav-image-digest.txt
+          docker tag "$image:postgres-$GITHUB_SHA" "$image:postgres-main"
+          docker push "$image:postgres-main"
+          docker tag "$image:$GITHUB_SHA" "$image:main"
+          docker push "$image:main"
+
+      - name: Зафиксировать digest проверенной сборки
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sav-verified-image
+          path: |
+            sav-image-digest.txt
+            sav-postgres-digest.txt
+          if-no-files-found: error
+          retention-days: 90

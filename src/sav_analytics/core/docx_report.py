@@ -19,7 +19,7 @@ from datetime import date
 from typing import Any
 from xml.sax.saxutils import escape
 
-import xlsxwriter
+from .safe_excel import literal_workbook
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -186,7 +186,7 @@ def _chart_workbook(card: dict[str, Any]) -> bytes:
     """Встроенная книга диаграммы: «Изменить данные» в Word открывает её."""
     labels, values = _chart_values(card)
     buffer = io.BytesIO()
-    workbook = xlsxwriter.Workbook(buffer, {"in_memory": True})
+    workbook = literal_workbook(buffer)
     sheet = workbook.add_worksheet("Sheet1")
     sheet.write(0, 1, "Итого, %")
     for index, (label, value) in enumerate(zip(labels, values, strict=True), start=1):

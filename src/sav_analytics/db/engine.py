@@ -72,7 +72,9 @@ def _create_engine(url: str, *, connect_timeout: int = 10) -> Engine:
     if url.startswith("sqlite"):
         # Пул не держит файл открытым между запросами: тесты создают сотни
         # временных баз, а Windows не даёт удалить открытый файл.
-        engine = sa.create_engine(url, poolclass=NullPool, connect_args={"timeout": 30})
+        engine = sa.create_engine(
+            url, poolclass=NullPool, connect_args={"timeout": 30}, hide_parameters=True,
+        )
         _configure_sqlite(engine)
         if url.startswith("sqlite:///") and ":memory:" not in url:
             Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +84,7 @@ def _create_engine(url: str, *, connect_timeout: int = 10) -> Engine:
     return sa.create_engine(
         url,
         pool_pre_ping=True,
+        hide_parameters=True,
         pool_size=5,
         max_overflow=5,
         connect_args={"connect_timeout": connect_timeout},

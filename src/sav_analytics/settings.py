@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,6 +45,8 @@ class Settings(BaseSettings):
     # Авторизация (P4, `auth/`). Без неё к данным пускает любого — только
     # для локального прототипа на своей машине.
     auth_enabled: bool = True
+    harden_public_routes: bool = False
+    require_https_ai: bool = False
     session_ttl_hours: int = 12
     session_idle_minutes: int = 120
     session_cookie: str = "sav_session"
@@ -107,7 +110,17 @@ class Settings(BaseSettings):
 
     @property
     def assistant_enabled(self) -> bool:
-        return bool(self.assistant_base_url and self.assistant_model)
+        if not self.assistant_base_url or not self.assistant_model:
+            return False
+        try:
+            url = urlsplit(self.assistant_base_url)
+            return bool(
+                url.hostname and not url.username and not url.password
+                and not url.query and not url.fragment
+                and url.scheme in ({"https"} if self.require_https_ai else {"https", "http"})
+            )
+        except ValueError:
+            return False
 
     @property
     def demo_mail_enabled(self) -> bool:

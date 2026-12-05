@@ -8,10 +8,10 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import xlsxwriter
 
 from .banner import BannerError, source_categories, source_columns
 from .formulas import read_project_frame
+from .safe_excel import literal_workbook
 from .statistics import effective_sample_size
 
 
@@ -368,7 +368,7 @@ def build_raking_export(
         else None
     )
     output = BytesIO()
-    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    workbook = literal_workbook(output)
     workbook.set_properties(
         {
             "title": f"Рассчитанный вес — {definition['name']}",
