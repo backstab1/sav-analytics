@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from ..actor import current_actor_id
+from ..actor import current_actor, current_actor_id
 from ..api_dependencies import get_repository, get_settings
 from ..import_jobs import KIND
 from ..jobs import dispatch
@@ -77,7 +77,10 @@ def cancel_import(
 
 def _job(repository: ProjectRepository, job_id: UUID) -> dict[str, Any]:
     job = dispatch.queue_for(repository).find(str(job_id))
-    if job is None or job["kind"] != KIND:
+    actor = current_actor()
+    if job is None or job["kind"] != KIND or (
+        actor is not None and not actor.is_admin and job["created_by"] != actor.id
+    ):
         raise HTTPException(status_code=404, detail="Задание импорта не найдено.")
     return job
 

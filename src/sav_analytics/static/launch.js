@@ -25,11 +25,14 @@ document.querySelectorAll(REPORT_DOWNLOADS)
 /* ---------------- Задание сборки: запомнить, продолжить после перезагрузки, скачать ---------------- */
 
 const REPORT_JOB_KEY = "sav-analytics:report-job";
+let reportFeedbackTimer;
 
-function rememberReportJob(result) {
+function rememberReportJob(result, { projectId, book }) {
   if (!result?.job_id || !["queued", "running"].includes(result.status)) return;
   try {
-    sessionStorage.setItem(REPORT_JOB_KEY, JSON.stringify({ project: currentProject.id, job: result.job_id }));
+    sessionStorage.setItem(REPORT_JOB_KEY, JSON.stringify({
+      project: projectId, job: result.job_id, book,
+    }));
   } catch {
     // Без хранилища сборка просто не восстановится после перезагрузки.
   }
@@ -55,6 +58,7 @@ async function resumeReportJob() {
   progress.hidden = true;
   status.classList.remove("error");
   const projectId = currentProject.id;
+  const bookLabel = saved.book ? `Книга «${saved.book}»: ` : "";
   let result;
   try {
     do {
@@ -68,7 +72,7 @@ async function resumeReportJob() {
       result = await response.json();
       if (currentProject?.id !== projectId) return;
       if (result.status === "queued" || result.status === "running") {
-        status.textContent = `Сборка продолжается: ${result.stage} · ${result.progress || 0}%`;
+        status.textContent = `${bookLabel}сборка продолжается: ${result.stage} · ${result.progress || 0}%`;
         await new Promise(resolve => window.setTimeout(resolve, 700));
       }
     } while (result.status === "queued" || result.status === "running");
@@ -82,12 +86,13 @@ async function resumeReportJob() {
     return;
   }
   const links = downloadLinks(result.downloads || {}, " · ", "report-ready-link");
-  status.innerHTML = `Отчёт, собиравшийся до перезагрузки, готов: ${links}`;
+  status.innerHTML = `${escapeHtml(bookLabel)}отчёт, собиравшийся до перезагрузки, готов: ${links}`;
 }
 
 // Панель под шапкой: статус, полоса прогресса и список находок. Элементы
 // создаются при первой сборке и дальше переиспользуются.
 function reportFeedbackParts() {
+  window.clearTimeout(reportFeedbackTimer);
   const feedback = document.querySelector("#report-feedback");
   feedback.hidden = false;
   let status = document.querySelector("#report-status");
@@ -124,6 +129,24 @@ async function downloadPreparedReport(event) {
   }
   const link = event.currentTarget;
   if (!currentProject || link.getAttribute("aria-disabled") === "true") return;
+  const context = {
+    projectId: currentProject.id,
+    generation: ProjectState.generation,
+    bookId: currentProject.configuration.active_report_id,
+    revision: currentProject.configuration.revision,
+    book: activeReportBook()?.name || "Отчёт",
+  };
+  const sameProject = () => context.generation === ProjectState.generation;
+  const sameSettings = () => sameProject()
+    && currentProject?.configuration.active_report_id === context.bookId
+    && currentProject?.configuration.revision === context.revision
+    && !reportDraftIsDirty();
+  const base = `/api/projects/${context.projectId}/reports`;
+  const bookQuery = context.bookId ? `?book_id=${encodeURIComponent(context.bookId)}` : "";
+  const headers = { "If-Match": String(context.revision) };
+  const bookLabel = `Книга «${context.book}»`;
+  const downloadKind = link.dataset.reportKind
+    || (link.id === "download-statistics" ? "statistics" : "topline");
   const downloads = [...document.querySelectorAll(REPORT_BUTTONS)];
   const { feedback, status, progress, findings } = reportFeedbackParts();
   findings.innerHTML = "";
@@ -132,38 +155,37 @@ async function downloadPreparedReport(event) {
   progress.value = 0;
   downloads.forEach(item => item.setAttribute("aria-disabled", "true"));
   link.textContent = "Формируется…";
-  status.textContent = "Проверяем настройки отчёта…";
+  status.textContent = `${bookLabel}: проверяем настройки…`;
   status.classList.remove("error");
   let keepOpen = false;
   try {
-    // Проверка идёт до запуска: ошибки конфигурации должны быть видны сразу,
-    // а не через минуту ожидания сборки.
-    const preflight = await api(`/api/projects/${currentProject.id}/reports/preflight`);
+    const preflight = await api(`${base}/preflight${bookQuery}`, { headers });
+    if (!sameSettings()) {
+      throw new Error("Книга или настройки изменились. Запустите выгрузку заново.");
+    }
     keepOpen = renderPreflightFindings(findings, preflight);
     if (!preflight.can_prepare) {
-      progress.hidden = true;
       throw new Error("Отчёт не сформирован: сначала исправьте ошибки настройки.");
     }
-    status.textContent = "Готовим Excel и статистику. Для большого отчёта это может занять около минуты.";
-    let result = await api(`/api/projects/${currentProject.id}/reports/prepare`, {
-      method: "POST",
-    });
-    rememberReportJob(result);
+    status.textContent = `${bookLabel}: готовим файлы…`;
+    // Сервер повторно сверяет If-Match и книгу: другая вкладка может изменить
+    // проект после предпроверки, даже если на этом экране ничего не менялось.
+    let result = await api(`${base}/prepare${bookQuery}`, { method: "POST", headers });
+    // Запущенное задание уже держит неизменяемый снимок. Смена книги больше
+    // не меняет ни расчёт, ни ссылку на артефакт.
+    rememberReportJob(result, context);
     while (result.status === "queued" || result.status === "running") {
-      progress.value = result.progress || 0;
-      status.textContent = `${result.stage} · ${result.progress || 0}%`;
+      if (sameProject()) {
+        progress.value = result.progress || 0;
+        status.textContent = `${bookLabel}: ${result.stage} · ${result.progress || 0}%`;
+      }
       await new Promise(resolve => window.setTimeout(resolve, 500));
-      result = await api(
-        `/api/projects/${currentProject.id}/reports/jobs/${result.job_id}`
-      );
+      result = await api(`${base}/jobs/${result.job_id}`);
     }
     forgetReportJob();
     if (result.status === "failed") {
       throw new Error(result.error || "Не удалось сформировать отчёт.");
     }
-    progress.value = 100;
-    const downloadKind = link.dataset.reportKind
-      || (link.id === "download-statistics" ? "statistics" : "topline");
     const preparedUrl = result.downloads?.[downloadKind];
     if (!preparedUrl) {
       throw new Error("Сервер не вернул ссылку на подготовленный отчёт.");
@@ -173,26 +195,29 @@ async function downloadPreparedReport(event) {
     document.body.append(preparedLink);
     preparedLink.click();
     preparedLink.remove();
-    status.textContent = result.cached
-      ? "Готовый файл взят из кэша."
-      : "Отчёт сформирован. Повторные скачивания будут мгновенными.";
+    if (sameProject()) {
+      progress.value = 100;
+      status.textContent = result.cached
+        ? `${bookLabel}: скачиваем готовый файл.`
+        : `${bookLabel}: отчёт сформирован, файл скачивается.`;
+    } else {
+      showToast(`${bookLabel}: файл скачивается`);
+    }
   } catch (error) {
-    status.textContent = error.message;
-    status.classList.add("error");
-    keepOpen = true;
+    if (sameProject()) {
+      status.textContent = `${bookLabel}: ${error.message}`;
+      status.classList.add("error");
+      keepOpen = true;
+    } else {
+      showToast(`${bookLabel}: ${error.message}`);
+    }
   } finally {
     downloads.forEach(item => item.setAttribute("aria-disabled", "false"));
     link.textContent = link.dataset.defaultLabel;
-    // Сборка — единственное, что меняет историю запусков.
-    // Найденные проблемы и ошибки остаются на экране: их нужно прочитать,
-    // а не поймать взглядом за три секунды.
+    progress.hidden = true;
     if (!keepOpen) {
-      window.setTimeout(() => {
-        progress.hidden = true;
-        feedback.hidden = true;
-      }, 3500);
-    } else {
-      progress.hidden = true;
+      if (sameProject()) reportFeedbackTimer = window.setTimeout(() => { feedback.hidden = true; }, 3500);
+      else feedback.hidden = true;
     }
   }
 }
@@ -278,7 +303,7 @@ async function prepareAllBooks(event) {
     buttons.forEach(item => item.setAttribute("aria-disabled", "false"));
     button.textContent = "Собрать все книги";
     progress.hidden = true;
-    if (!keepOpen) window.setTimeout(() => { feedback.hidden = true; }, 6000);
+    if (!keepOpen) reportFeedbackTimer = window.setTimeout(() => { feedback.hidden = true; }, 6000);
   }
 }
 

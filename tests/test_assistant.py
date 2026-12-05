@@ -83,6 +83,11 @@ def project(tmp_path: Path) -> Iterator[dict]:
             ).json()["configuration"]["table_reports"][0]
             context.update(client=client, project_id=project_id, table_id=table["id"])
             context["base"] = f"/api/projects/{project_id}/assistant"
+            ai_url = f"/api/projects/{context['project_id']}/ai"
+            state = client.get(ai_url).json()
+            assert client.put(ai_url, json={
+                "acknowledged": True, "consent_profile": state["consent_profile"],
+            }).status_code == 200
             yield context
     finally:
         app.dependency_overrides.pop(get_repository, None)

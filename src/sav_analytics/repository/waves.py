@@ -11,7 +11,7 @@ from ..core.formulas import formula_variable, read_project_frame
 from ..core.questionnaire import value_key
 from ..core.sav_reader import SavReadError
 from ..core.survey_schema import SCHEMA_FILE
-from ..core.tabular_import import TabularImportError, convert_to_sav, is_tabular
+from ..core.tabular_import import TabularImportError, is_tabular
 from ..core.waves import (
     WAVE_DIR,
     WAVE_MODES,
@@ -27,6 +27,7 @@ from ..core.waves import (
     wave_variable_of,
     wave_view,
 )
+from ..core.xlsx_process import convert_import
 from .store import InvalidUploadError, ProjectNotFoundError, ProjectStore
 
 
@@ -65,7 +66,7 @@ class WaveSources(ProjectStore):
                 raise InvalidUploadError("Загружен пустой файл.")
             if tabular:
                 try:
-                    convert_to_sav(upload, target)
+                    convert_import(upload, target)
                 finally:
                     upload.unlink(missing_ok=True)
             read_wave(target)
