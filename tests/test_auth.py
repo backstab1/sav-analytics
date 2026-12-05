@@ -234,7 +234,12 @@ def test_security_headers_and_body_limit(secured: ProjectRepository) -> None:
         assert page.headers["x-content-type-options"] == "nosniff"
         assert page.headers["x-frame-options"] == "DENY"
         assert "fonts.googleapis.com" not in page.text
-        huge = client.post("/api/projects", headers={"content-length": str(10**12)}, content=b"")
+        _store().create_user("analyst", PASSWORD)
+        csrf = _login(client, "analyst")
+        huge = client.post(
+            "/api/projects",
+            headers={"content-length": str(10**12), "x-csrf-token": csrf}, content=b"",
+        )
         assert huge.status_code == 413
 
 
@@ -301,3 +306,58 @@ def test_sessions_of_another_user_cannot_be_closed(secured: ProjectRepository) -
         )
         assert refused.status_code == 404
         assert boris.get("/api/projects").status_code == 200
+
+
+def test_sensitive_api_answers_are_not_cacheable(secured: ProjectRepository) -> None:
+    with TestClient(app) as client:
+        for path in ("/api/auth/state", "/api/projects"):
+            assert "no-store" in client.get(path).headers["cache-control"]
+
+
+def test_only_import_owner_or_admin_can_access_unpublished_job(
+    secured: ProjectRepository, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sav_analytics.jobs.dispatch.embedded", lambda: False)
+    _store().create_user("author", PASSWORD)
+    _store().create_user("peer", PASSWORD)
+    _store().create_user("operator", PASSWORD, role="admin")
+    with TestClient(app) as owner, TestClient(app) as peer, TestClient(app) as operator:
+        csrf = _login(owner, "author")
+        rejected_csrf = _login(peer, "peer")
+        _login(operator, "operator")
+        response = owner.post(
+            "/api/imports", headers={"x-csrf-token": csrf},
+            files={"file": ("sample.sav", b"fixture", "application/octet-stream")},
+        )
+        assert response.status_code == 202
+        url = f"/api/imports/{response.json()['job_id']}"
+        assert owner.get(url).status_code == 200
+        assert operator.get(url).status_code == 200
+        assert peer.get(url).status_code == 404
+        rejected = peer.post(f"{url}/cancel", headers={"x-csrf-token": rejected_csrf})
+        assert rejected.status_code == 404
+        assert owner.post(f"{url}/cancel", headers={"x-csrf-token": csrf}).status_code == 200
+
+
+def test_sessions_require_current_verified_credentials(secured: ProjectRepository) -> None:
+    from datetime import timedelta
+
+    from sav_analytics.auth.store import AuthError
+
+    store = _store()
+    user = store.create_user("verified", PASSWORD)
+    first = store.authenticate("verified", PASSWORD)
+    assert first is not None
+    token, _ = store.create_session(first, ttl=timedelta(hours=1), ip=None, user_agent=None)
+    assert store.resolve_session(token, idle=timedelta(hours=1)) is not None
+
+    new_password = "new synthetic login phrase"
+    store.update_user(user["id"], password=new_password)
+    assert store.resolve_session(token, idle=timedelta(hours=1)) is None
+    with pytest.raises(AuthError, match="изменилось"):
+        store.create_session(first, ttl=timedelta(hours=1), ip=None, user_agent=None)
+
+    current = store.authenticate("verified", new_password)
+    assert current is not None
+    renewed, _ = store.create_session(current, ttl=timedelta(hours=1), ip=None, user_agent=None)
+    assert store.resolve_session(renewed, idle=timedelta(hours=1)) is not None

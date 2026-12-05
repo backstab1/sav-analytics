@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -81,7 +82,13 @@ def test_mail_goes_out_only_when_configured_and_its_failure_is_not_shown(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[str] = []
-    monkeypatch.setattr(demo_requests, "_send_mail", lambda s, r, t: sent.append(r.email))
+    done = threading.Event()
+
+    def send(s, r, t):
+        sent.append(r.email)
+        done.set()
+
+    monkeypatch.setattr(demo_requests, "_send_mail", send)
     with TestClient(app) as client:
         client.post("/api/demo-requests", json=VALID)
         assert sent == []
@@ -89,6 +96,7 @@ def test_mail_goes_out_only_when_configured_and_its_failure_is_not_shown(
         settings.demo_mail_to = "sales@example.com"
         settings.smtp_host = "smtp.example.com"
         client.post("/api/demo-requests", json=VALID)
+        assert done.wait(timeout=3)
         assert sent == ["anna@example.com"]
 
         def fail(*_: object) -> None:
@@ -106,3 +114,15 @@ def test_mail_text_lists_filled_fields_only() -> None:
     assert "Имя: Анна Иванова" in text
     assert "Телефон" not in text
     assert text.endswith("Трекинг бренда и веса")
+
+
+def test_demo_body_and_shared_quota_are_bounded(settings: Settings, monkeypatch) -> None:
+    monkeypatch.setattr(demo_requests, "_PER_IP", 1)
+    with TestClient(app) as client:
+        assert client.post("/api/demo-requests", content=b"x" * 17_000).status_code == 413
+        assert client.post("/api/demo-requests", json=VALID).status_code == 201
+    with TestClient(app) as other_worker:
+        rejected = other_worker.post("/api/demo-requests", json=VALID)
+        assert rejected.status_code == 429
+        assert rejected.headers["Retry-After"] == "600"
+    assert len(_journal(settings)) == 1

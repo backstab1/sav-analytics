@@ -161,6 +161,10 @@ function restoreReportDetails() {
 }
 
 document.querySelector("#entity-list").addEventListener("change", event => {
+  if (event.target.matches("#report-preview-question, #report-preview-sheet")) {
+    invalidateReportPreview();
+    return;
+  }
   const selection = event.target.closest("[data-report-selection]");
   if (!selection) return;
   const kind = selection.dataset.reportSelection;
@@ -188,29 +192,44 @@ function reportPreviewTab() {
     <div id="report-preview-result" aria-live="polite"><p class="task-empty">${questions.length ? "Выберите вопрос и нажмите «Показать таблицу»." : "В отчёте пока нет вопросов для предпросмотра. Выберите их в «Данных»."}</p></div>`;
 }
 
+function invalidateReportPreview() {
+  reportPreviewRequest += 1;
+  const box = document.querySelector("#report-preview-result");
+  const button = document.querySelector("[data-report-preview]");
+  box.removeAttribute("aria-busy");
+  box.innerHTML = '<p class="task-empty">Параметры изменились. Обновите предпросмотр.</p>';
+  setBusy(button, false, "Обновить предпросмотр");
+}
+
 async function loadReportPreview() {
   const token = ++reportPreviewRequest;
   const identity = `${reportIdentity()}:${currentProject.configuration.revision}`;
   const box = document.querySelector("#report-preview-result");
   const button = document.querySelector("[data-report-preview]");
-  const questions = [document.querySelector("#report-preview-question").value];
-  if (!questions[0]) return;
+  const question = document.querySelector("#report-preview-question").value;
+  const sheet = document.querySelector("#report-preview-sheet").value;
+  if (!question) return;
+  const isCurrent = () => token === reportPreviewRequest && box.isConnected
+    && identity === `${reportIdentity()}:${currentProject?.configuration.revision}`;
   box.setAttribute("aria-busy", "true");
   box.innerHTML = '<p class="task-empty">Считаем таблицу…</p>';
   setBusy(button, true, "Считаем…");
   try {
     const table = await api(`/api/projects/${currentProject.id}/tables/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ questions, banner_id: selectedReportBannerId() || null,
-        filter_id: selectedReportFilterId() || null, sheet: document.querySelector("#report-preview-sheet").value }),
+      body: JSON.stringify({ questions: [question], banner_id: selectedReportBannerId() || null,
+        filter_id: selectedReportFilterId() || null, sheet }),
     });
-    if (token !== reportPreviewRequest || !box.isConnected || identity !== `${reportIdentity()}:${currentProject.configuration.revision}`) return;
-    box.innerHTML = reportPreviewTable(table);
+    if (isCurrent()) box.innerHTML = reportPreviewTable(table);
   } catch (error) {
-    if (box.isConnected) box.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+    if (isCurrent()) box.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
   } finally {
-    box.removeAttribute("aria-busy");
-    setBusy(button, false, "Показать таблицу");
+    // Старый ответ не должен разблокировать кнопку или менять новый результат.
+    if (token === reportPreviewRequest && box.isConnected) {
+      box.removeAttribute("aria-busy");
+      if (!isCurrent()) invalidateReportPreview();
+      else setBusy(button, false, "Показать таблицу");
+    }
   }
 }
 
