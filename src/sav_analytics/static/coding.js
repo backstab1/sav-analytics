@@ -215,7 +215,8 @@ function renderCodeframeBody(codeframe) {
         <details class="cq-settings">
           <summary>Импорт и экспорт</summary>
           <div class="cq-links">
-            <a class="text-button" href="/api/projects/${currentProject.id}/codeframes/${codeframe.id}/export" download="кодификатор_${escapeAttribute(codeframe.question_code)}.json">Скачать справочник и словарь</a>
+            <a class="text-button" href="/api/projects/${encodeURIComponent(currentProject.id)}/codeframes/${encodeURIComponent(codeframe.id)}/export" download="кодификатор_${escapeAttribute(codeframe.question_code)}.json">Скачать справочник без ответов</a>
+            <button type="button" class="text-button" data-export-responses>Скачать с текстами ответов…</button>
             <button type="button" class="text-button" data-import-open>Загрузить из файла</button>
             <input type="file" accept="application/json,.json" data-import hidden />
           </div>
@@ -248,6 +249,12 @@ function renderCodeframeBody(codeframe) {
         </div>
       </section>
     </div>`;
+  article.querySelector("[data-export-responses]").addEventListener("click", () => {
+    if (!confirm("Файл будет содержать тексты ответов из словаря правок. Они могут содержать персональные данные. Продолжить?")) return;
+    const link = article.querySelector("a[download]").cloneNode(true);
+    link.href += "?include_responses=true";
+    link.click();
+  });
   renderCodeTree(codeframe);
   updateCodingStatuses();
   void refreshCodeframe(codeframe);
@@ -397,7 +404,7 @@ async function loadCodeframeAnswers(codeframe, offset = 0) {
 const VISIBLE_CODES = 3;
 
 function toneCellHtml(row) {
-  if (!row.tone) return '<td class="ans-tone"><span class="muted">—</span></td>';
+  if (!row.tone || !Object.hasOwn(TONE_SHORT, row.tone)) return '<td class="ans-tone"><span class="muted">—</span></td>';
   const manual = row.tone_source === "manual";
   return `<td class="ans-tone"><span class="tone-mark is-${row.tone}${manual ? " is-manual" : ""}" title="${manual ? "Тон поправлен вручную" : "Тон поставил ИИ"}"><i aria-hidden="true"></i>${TONE_SHORT[row.tone]}</span></td>`;
 }

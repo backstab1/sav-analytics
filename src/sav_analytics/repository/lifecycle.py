@@ -35,8 +35,9 @@ from ..core.survey_schema import (
     label_overrides,
     parse_schema,
 )
-from ..core.tabular_import import TabularImportError, convert_to_sav, enrich_sav, is_tabular
+from ..core.tabular_import import TabularImportError, enrich_sav, is_tabular
 from ..core.wave_import import WaveDiff, compare_structures
+from ..core.xlsx_process import convert_import
 from ..project_models import CONFIGURATION_SCHEMA_VERSION, validate_stored_project
 from ..source_files import file_sha256
 from .store import (
@@ -144,7 +145,7 @@ class ProjectLifecycle(ProjectStore):
             if staged["tabular"]:
                 step(0, "Переводим таблицу в SAV")
                 try:
-                    matched = convert_to_sav(temporary / staged["upload"], source_path, schema)
+                    matched = convert_import(temporary / staged["upload"], source_path, schema)
                 except TabularImportError as exc:
                     raise InvalidUploadError(str(exc)) from exc
             elif schema is not None:
@@ -255,7 +256,7 @@ class ProjectLifecycle(ProjectStore):
                 shutil.copy2(schema_path, staging / SCHEMA_FILE)
             if tabular:
                 try:
-                    convert_to_sav(upload_path, source_path, schema)
+                    convert_import(upload_path, source_path, schema)
                 except TabularImportError as exc:
                     raise InvalidUploadError(str(exc)) from exc
             elif schema is not None:
@@ -293,7 +294,7 @@ class ProjectLifecycle(ProjectStore):
             if tabular:
                 shutil.copy2(base, staging / base.name)
                 try:
-                    matched = convert_to_sav(base, staging / "source.sav", schema)
+                    matched = convert_import(base, staging / "source.sav", schema)
                 except TabularImportError as exc:
                     raise InvalidUploadError(str(exc)) from exc
             else:
@@ -405,6 +406,10 @@ class ProjectLifecycle(ProjectStore):
             created_at = datetime.now(UTC).isoformat()
             copied = json.loads(json.dumps(project))
             copied["id"] = str(copy_id)
+            if "ai" in copied:
+                copied["ai"] = {
+                    "enabled": copied["ai"].get("enabled", True), "acknowledged": False,
+                }
             copied["source"].pop("generation", None)
             copied["name"] = f"Копия — {project['name']}"
             copied["created_at"] = created_at
