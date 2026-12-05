@@ -25,10 +25,12 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from .archive_limits import ArchiveLimitError, check_archive, read_part
 from .configuration_integrity import find_references
 from .question_groups import QuestionGroupError, build_group
 
 QUESTIONNAIRE_EXTENSIONS = (".docx", ".pdf", ".txt", ".md")
+
 MAX_QUESTIONNAIRE_BYTES = 30 * 1024 * 1024
 # Сколько текста анкеты уходит модели. Анкета на 60 страниц — около 150 тысяч
 # знаков; длиннее обычно приложения и шоукарты, их обрезаем с пометкой.
@@ -98,8 +100,11 @@ def _docx_text(data: bytes) -> str:
     """Абзацы и таблицы документа по порядку; ячейки строки — через « | »."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            xml = archive.read("word/document.xml")
-    except (zipfile.BadZipFile, KeyError) as exc:
+            check_archive(archive, 2 * MAX_QUESTIONNAIRE_BYTES)
+            xml = read_part(archive, "word/document.xml", MAX_QUESTIONNAIRE_BYTES)
+    except ArchiveLimitError as exc:
+        raise QuestionnaireError(str(exc)) from exc
+    except (zipfile.BadZipFile, KeyError, RuntimeError) as exc:
         raise QuestionnaireError("Файл DOCX повреждён или не является документом Word.") from exc
     try:
         root = ElementTree.fromstring(xml)
@@ -142,7 +147,17 @@ def _pdf_text(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise QuestionnaireError("PDF защищён паролем.")
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
+        if len(reader.pages) > 400:
+            raise QuestionnaireError("В PDF не должно быть больше 400 страниц.")
+        pages = []
+        size = 0
+        for page in reader.pages:
+            text = page.extract_text() or ""
+            size += len(text)
+            if size > 4 * MAX_TEXT_CHARS:
+                raise QuestionnaireError("В PDF слишком много текста.")
+            pages.append(text)
+        return "\n".join(pages)
     except PdfReadError as exc:
         raise QuestionnaireError("Файл PDF повреждён.") from exc
 

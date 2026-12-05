@@ -1,0 +1,17 @@
+# Allow only the files needed by Dockerfile and deploy/backup.Dockerfile.
+# Do not send git history, local env/secrets, logs, surveys, or build outputs.
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!THIRD_PARTY_NOTICES.md
+!src/
+!src/**
+!deploy/
+!deploy/backup.Dockerfile
+!scripts/
+!scripts/backup.sh
+!scripts/restore.sh
+**/__pycache__/
+**/*.py[cod]

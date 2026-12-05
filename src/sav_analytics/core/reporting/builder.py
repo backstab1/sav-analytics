@@ -6,8 +6,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, TextIO
 
-import xlsxwriter
-
+from ..safe_excel import literal_workbook
 from ..waves import trend_project
 from .audit import StatisticsAuditWriter
 from .correlations import correlation_matrix, write_correlations
@@ -73,7 +72,7 @@ def build_topline_artifacts(
         progress_callback(0, total_steps, "Чтение SAV и подготовка баннера")
 
     output = BytesIO()
-    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    workbook = literal_workbook(output)
     workbook.set_properties(
         {
             "title": f"Топлайн — {project['name']}",

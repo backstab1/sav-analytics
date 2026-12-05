@@ -27,7 +27,7 @@ import pandas as pd
 import pyreadstat
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import APIResponse, Browser, Locator, Page, Route, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from sav_analytics.api import app, get_repository
@@ -1528,6 +1528,137 @@ def test_structure_is_usable_from_the_keyboard(
     expect(page.locator("#table-body [data-drag-code='SEX']")).to_be_focused()
 
 
+@pytest.mark.parametrize("download_id", ["download-report", "download-statistics"])
+@pytest.mark.parametrize("change", ["book", "project", "revision_elsewhere"])
+def test_export_does_not_build_a_different_report_after_preflight(
+    page: Page, live_server: str, tmp_path: Path, download_id: str, change: str,
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    project_id = page.url.split("#/projects/")[1].split("/")[0]
+    project_url = f"{live_server}/api/projects/{project_id}"
+    if change == "book":
+        page.click("#book-switch")
+        page.click('[data-book-action="new"]')
+        expect(page.locator("#book-name")).to_have_text("Отчёт 2")
+        page.locator("#book-list .bld-report-item").first.click()
+        expect(page.locator("#book-name")).to_have_text("Отчёт")
+        page.keyboard.press("Escape")
+    elif change == "project":
+        other = page.request.post(f"{live_server}/api/projects", multipart={
+            "name": "Другой проект",
+            "file": {"name": source.name, "mimeType": "application/octet-stream",
+                     "buffer": source.read_bytes()},
+        })
+        assert other.ok, other.text()
+        other_id = other.json()["id"]
+
+    preflight_done: list[tuple[Route, APIResponse]] = []
+
+    def hold_preflight(route: Route) -> None:
+        preflight_done.append((route, route.fetch()))
+
+    page.route(re.compile(r"/reports/preflight(?:\?|$)"), hold_preflight)
+    prepare_requests: list[str] = []
+    page.on("request", lambda request: prepare_requests.append(request.url)
+            if "/reports/prepare" in request.url else None)
+    downloads: list[str] = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    page.click("#export-toggle")
+    with page.expect_response(
+        lambda response: "/reports/preflight" in response.url,
+        timeout=UI_TIMEOUT,
+    ) as checked:
+        page.click(f"#{download_id}")
+        expect(page.locator("#report-status")).to_have_text("Книга «Отчёт»: проверяем настройки…")
+        deadline = time.monotonic() + UI_TIMEOUT / 1000
+        while not preflight_done and time.monotonic() < deadline:
+            page.wait_for_timeout(25)
+        assert preflight_done, "Сервер не ответил на предпроверку"
+        if change == "book":
+            page.click("#book-switch")
+            page.locator("#book-list .bld-report-item").last.click()
+            expect(page.locator("#book-name")).to_have_text("Отчёт 2")
+        elif change == "project":
+            page.evaluate("id => { location.hash = `#/projects/${id}/reports/setup`; }", other_id)
+            expect(page.locator("#project-name")).to_have_text("Другой проект")
+        else:
+            changed = page.request.put(f"{project_url}/report-settings", data={"minimum_base": 42})
+            assert changed.ok, changed.text()
+        route, original = preflight_done.pop()
+        assert original.ok, original.text()
+        route.fulfill(response=original)
+    assert checked.value.ok
+
+    if change == "project":
+        expect(page.locator("#toast-container")).to_contain_text("перехода в другой проект")
+    else:
+        expect(page.locator("#report-status")).to_contain_text("Книга «Отчёт»: Книга или настройки")
+    assert not downloads
+    assert len(prepare_requests) == (1 if change == "revision_elsewhere" else 0)
+    assert page.request.get(f"{project_url}/reports/history").json()["runs"] == []
+
+
+def test_preview_invalidates_its_table_and_discards_late_responses(
+    page: Page, live_server: str, tmp_path: Path,
+) -> None:
+    source = tmp_path / "survey.sav"
+    _write_survey(source)
+    _open_project(page, live_server, source)
+    _open_view(page, "reports")
+    _open_report_tab(page, "preview")
+    question = page.locator("#report-preview-question")
+    sheet = page.locator("#report-preview-sheet")
+    button = page.locator("[data-report-preview]")
+    result = page.locator("#report-preview-result")
+
+    question.select_option("BRAND")
+    button.click()
+    expect(result.locator("table")).to_contain_text("BRAND")
+    question.select_option("SCORE")
+    expect(result.locator("table")).to_have_count(0)
+    expect(button).to_have_text("Обновить предпросмотр")
+    button.click()
+    expect(result.locator("table")).to_contain_text("SCORE")
+    sheet.select_option("filter")
+    expect(result.locator("table")).to_have_count(0)
+
+    held: list[tuple[Route, APIResponse]] = []
+
+    def hold_old_question(route: Route) -> None:
+        if route.request.post_data_json["questions"] == ["SCORE"]:
+            held.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    page.route("**/tables/preview", hold_old_question)
+    with page.expect_request("**/tables/preview"):
+        button.click()
+    expect(button).to_be_disabled()
+    question.select_option("BRAND")
+    expect(button).to_be_enabled()
+    button.click()
+    expect(result.locator("table")).to_contain_text("BRAND")
+    old_route, old_response = held.pop()
+    with page.expect_response(
+        lambda response: (
+            response.url.endswith("/tables/preview")
+            and response.request.post_data_json["questions"] == ["SCORE"]
+        ),
+    ) as late:
+        old_route.fulfill(response=old_response)
+    assert late.value.finished() is None
+    # Две отрисовки пропускают обработку завершившегося fetch браузером.
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    expect(result.locator("table")).to_contain_text("BRAND")
+    expect(result.locator("table")).not_to_contain_text("SCORE")
+    expect(button).to_be_enabled()
+
+
 def test_report_build_is_picked_up_after_reload(
     page: Page, live_server: str, tmp_path: Path
 ) -> None:
@@ -1977,7 +2108,20 @@ def test_banner_preview_uses_nested_draft_without_saving(
     project_id = page.url.split("#/projects/")[1].split("/")[0]
     base = f"{live_server}/api/projects/{project_id}"
     saved = page.request.get(base).json()["configuration"]
-    _choose_banner_source(page, 1, "BRAND")
+    field = page.locator("#banner-block-list .banner-source-field").nth(1)
+    # Enter the query before the asynchronous popover toggle event is delivered.
+    field.evaluate("""el => {
+      const menu = el.querySelector(".variable-select-popover");
+      menu.showPopover({source: el.querySelector(".variable-select-trigger")});
+      const search = menu.querySelector("input");
+      search.value = "BRAND";
+      search.dispatchEvent(new Event("input", {bubbles: true}));
+    }""")
+    expect(field.locator(".variable-select-trigger")).to_have_attribute("aria-expanded", "true")
+    expect(field.locator('input[type="search"]')).to_have_value("BRAND")
+    option = field.locator(".variable-select-options button:visible")
+    expect(option).to_have_count(1)
+    option.click()
     expect(page.locator("#banner-preview-count")).to_be_empty()
     page.click("#refresh-banner-preview")
     expect(page.locator("#banner-preview-count")).to_have_text("5 колонок", timeout=UI_TIMEOUT)
@@ -3079,6 +3223,9 @@ def test_ai_report_goes_from_brief_to_docx(
     app.dependency_overrides[get_long_chat_model] = lambda: model
     monkeypatch.setattr(
         "sav_analytics.autoreport_jobs.get_long_chat_model", lambda _settings: model,
+    )
+    monkeypatch.setattr(
+        "sav_analytics.autoreport_jobs.get_settings", app.dependency_overrides[get_settings],
     )
     source = tmp_path / "survey.sav"
     write_fixture(source)

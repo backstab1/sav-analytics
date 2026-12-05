@@ -40,12 +40,17 @@ from zipfile import BadZipFile, ZipFile
 import pandas as pd
 import pyreadstat
 
+from .archive_limits import ArchiveLimitError, check_archive, read_part
 from .sav_writing import SavWriteMismatchError, long_text_columns, verify_written_sav
 from .survey_schema import SurveySchema, VariableSpec
 
 TABULAR_EXTENSIONS = frozenset({".csv", ".tsv", ".xlsx"})
 #: Распакованный лист больше этого — вероятнее zip-бомба, чем анкета.
-MAX_SHEET_BYTES = 512 * 1024 * 1024
+MAX_SHEET_BYTES = 64 * 1024 * 1024
+MAX_XLSX_BYTES = 104 * 1024 * 1024
+MAX_XML_METADATA_BYTES = 8 * 1024 * 1024
+MAX_XLSX_COLUMNS = 16_384
+MAX_XLSX_CELLS = 8_000_000
 _SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -286,12 +291,22 @@ def read_table(source: Path) -> pd.DataFrame:
 
 
 def _read_xlsx(source: Path) -> pd.DataFrame:
+    try:
+        return _read_xlsx_bounded(source)
+    except (ArchiveLimitError, BadZipFile, ElementTree.ParseError, RuntimeError) as exc:
+        raise TabularImportError(
+            "Не удалось разобрать XLSX: проверьте структуру и размер."
+        ) from exc
+
+
+def _read_xlsx_bounded(source: Path) -> pd.DataFrame:
     """Первый лист книги как таблица строк: первая непустая строка — заголовок."""
     try:
         archive = ZipFile(source)
     except BadZipFile as exc:
         raise TabularImportError("Файл XLSX повреждён или это не книга Excel.") from exc
     with archive:
+        check_archive(archive, MAX_XLSX_BYTES)
         names = set(archive.namelist())
         sheet_path = _first_sheet_path(archive, names)
         if sheet_path not in names:
@@ -302,16 +317,20 @@ def _read_xlsx(source: Path) -> pd.DataFrame:
         styles = _date_styles(archive, names)
         epoch = _epoch(archive, names)
         try:
-            root = ElementTree.fromstring(archive.read(sheet_path))
+            root = ElementTree.fromstring(read_part(archive, sheet_path, MAX_SHEET_BYTES))
         except ElementTree.ParseError as exc:
             raise TabularImportError("Лист XLSX не удалось прочитать.") from exc
     rows: list[list[str]] = []
+    max_width = 0
     for row in root.iter(f"{{{_SHEET_NS}}}row"):
         values: dict[int, str] = {}
         for cell in row.iter(f"{{{_SHEET_NS}}}c"):
             column = _column_index(cell.get("r", ""), len(values))
             values[column] = _cell_text(cell, shared, styles, epoch)
         width = max(values) + 1 if values else 0
+        max_width = max(max_width, width)
+        if max_width * (len(rows) + 1) > MAX_XLSX_CELLS:
+            raise TabularImportError("Слишком много ячеек в таблице XLSX.")
         rows.append([values.get(index, "") for index in range(width)])
     rows = [row for row in rows if any(value.strip() for value in row)]
     if not rows:
@@ -323,14 +342,18 @@ def _read_xlsx(source: Path) -> pd.DataFrame:
     return pd.DataFrame(body, columns=header, dtype=str)
 
 
+def _read_xlsx_metadata(archive: ZipFile, path: str) -> ElementTree.Element:
+    return ElementTree.fromstring(read_part(archive, path, MAX_XML_METADATA_BYTES))
+
+
 def _first_sheet_path(archive: ZipFile, names: set[str]) -> str:
     """Путь первого листа по workbook.xml и его связям; иначе — sheet1.xml."""
     default = "xl/worksheets/sheet1.xml"
     if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
         return default
     try:
-        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
-        relations = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        workbook = _read_xlsx_metadata(archive, "xl/workbook.xml")
+        relations = _read_xlsx_metadata(archive, "xl/_rels/workbook.xml.rels")
     except ElementTree.ParseError:
         return default
     sheet = workbook.find(f"{{{_SHEET_NS}}}sheets/{{{_SHEET_NS}}}sheet")
@@ -350,7 +373,7 @@ def _first_sheet_path(archive: ZipFile, names: set[str]) -> str:
 def _shared_strings(archive: ZipFile, names: set[str]) -> list[str]:
     if "xl/sharedStrings.xml" not in names:
         return []
-    root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+    root = _read_xlsx_metadata(archive, "xl/sharedStrings.xml")
     return [
         "".join(text.text or "" for text in item.iter(f"{{{_SHEET_NS}}}t"))
         for item in root.iter(f"{{{_SHEET_NS}}}si")
@@ -360,10 +383,16 @@ def _shared_strings(archive: ZipFile, names: set[str]) -> list[str]:
 def _column_index(reference: str, fallback: int) -> int:
     letters = re.match(r"[A-Z]+", reference)
     if not letters:
+        if fallback >= MAX_XLSX_COLUMNS:
+            raise TabularImportError("Слишком много столбцов в таблице XLSX.")
         return fallback
+    if len(letters.group(0)) > 3:
+        raise TabularImportError("Недопустимый столбец в таблице XLSX.")
     index = 0
     for letter in letters.group(0):
         index = index * 26 + (ord(letter) - ord("A") + 1)
+    if index > MAX_XLSX_COLUMNS:
+        raise TabularImportError("Недопустимый столбец в таблице XLSX.")
     return index - 1
 
 
@@ -372,7 +401,7 @@ def _date_styles(archive: ZipFile, names: set[str]) -> dict[int, str]:
     if "xl/styles.xml" not in names:
         return {}
     try:
-        root = ElementTree.fromstring(archive.read("xl/styles.xml"))
+        root = _read_xlsx_metadata(archive, "xl/styles.xml")
     except ElementTree.ParseError:
         return {}
     custom = {
@@ -409,7 +438,7 @@ def _epoch(archive: ZipFile, names: set[str]) -> datetime:
     """Нулевой день книги: обычно 30.12.1899, у книг с Mac — 1.1.1904."""
     if "xl/workbook.xml" in names:
         try:
-            workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+            workbook = _read_xlsx_metadata(archive, "xl/workbook.xml")
         except ElementTree.ParseError:
             workbook = None
         properties = workbook.find(f"{{{_SHEET_NS}}}workbookPr") if workbook is not None else None

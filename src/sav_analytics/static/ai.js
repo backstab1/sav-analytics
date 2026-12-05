@@ -53,7 +53,9 @@ async function loadAiStatus() {
 /* Перед первым вызовом ИИ в проекте человек видит, что и кому уйдёт.
    Возвращает true, если можно продолжать. */
 async function ensureAiAllowed() {
+  const projectId = currentProject?.id;
   const status = await loadAiStatus();
+  if (currentProject?.id !== projectId) return false;
   if (!status.configured) {
     alert("ИИ не подключён: на сервере не задан провайдер модели. Обратитесь к администратору.");
     return false;
@@ -83,7 +85,14 @@ async function ensureAiAllowed() {
       disable.removeEventListener("click", onDisable);
       sheetVeil.removeEventListener("click", onVeil);
       try {
-        const settings = choice === "accept" ? { acknowledged: true } : { enabled: false };
+        if (currentProject?.id !== projectId) {
+          closeSheet();
+          resolve(false);
+          return;
+        }
+        const settings = choice === "accept"
+          ? { acknowledged: true, consent_profile: status.consent_profile }
+          : { enabled: false };
         if (choice !== "dismiss") await setAiSettings(settings);
       } catch (error) {
         alert(error.message);
@@ -91,7 +100,7 @@ async function ensureAiAllowed() {
         return;
       }
       if (choice !== "dismiss") closeSheet();
-      resolve(choice === "accept");
+      resolve(choice === "accept" && currentProject?.id === projectId);
     };
     const onAccept = () => void finish("accept");
     const onDisable = () => void finish("disable");
@@ -105,14 +114,19 @@ async function ensureAiAllowed() {
 }
 
 async function setAiSettings(settings) {
-  aiStatus = await api(`/api/projects/${currentProject.id}/ai`, {
+  const projectId = currentProject.id;
+  const status = await api(`/api/projects/${projectId}/ai`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
   });
-  currentProject.ai = { enabled: aiStatus.enabled, acknowledged: aiStatus.acknowledged };
+  if (currentProject?.id !== projectId) return;
+  aiStatus = status;
+  currentProject.ai = { enabled: status.enabled, acknowledged: status.acknowledged };
   // Запись проекта подняла ревизию — без неё следующая правка упрётся в конфликт.
-  ProjectState.accept(await api(`/api/projects/${currentProject.id}`));
+  const project = await api(`/api/projects/${projectId}`);
+  if (currentProject?.id !== projectId) return;
+  ProjectState.accept(project);
   renderAiChrome();
 }
 
