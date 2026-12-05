@@ -12,15 +12,19 @@ x-app: &app
   image: ${SAV_IMAGE:-ghcr.io/backstab1/sav-analytics:main}
   build: .
   restart: unless-stopped
-  env_file: .env
+  env_file: ${SAV_RUNTIME_ENV_FILE:-.env}
   environment: &app-environment
     SAV_ANALYTICS_DATA_DIR: /data
-    SAV_ANALYTICS_DATABASE_URL: postgresql+psycopg://sav:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}@postgres:5432/sav
+    SAV_ANALYTICS_DATABASE_URL: ${SAV_RUNTIME_DATABASE_URL:-postgresql+psycopg://sav:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}@postgres:5432/sav}
     SAV_ANALYTICS_AUTO_MIGRATE: "false"
     SAV_ANALYTICS_AUTO_IMPORT_LEGACY: "false"
     SAV_ANALYTICS_JOB_RUNNER: external
     SAV_ANALYTICS_AUTH_ENABLED: "true"
     SAV_ANALYTICS_HSTS: "true"
+    SAV_ANALYTICS_COOKIE_SECURE: "true"
+    SAV_ANALYTICS_HARDEN_PUBLIC_ROUTES: "true"
+    SAV_ANALYTICS_REQUIRE_HTTPS_AI: "true"
+    SAV_ANALYTICS_ALLOW_REMOTE_SETUP: "false"
     SAV_ANALYTICS_LOG_FORMAT: json
   volumes:
     - sav_data:/data
@@ -36,7 +40,10 @@ x-app: &app
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${SAV_POSTGRES_IMAGE:-ghcr.io/backstab1/sav-analytics:postgres-main}
+    build:
+      context: .
+      dockerfile: deploy/postgres.Dockerfile
     restart: unless-stopped
     environment:
       POSTGRES_DB: sav
@@ -55,6 +62,10 @@ services:
 
   migrate:
     <<: *app
+    env_file: .env
+    environment:
+      <<: *app-environment
+      SAV_ANALYTICS_DATABASE_URL: ${SAV_MIGRATION_DATABASE_URL:-postgresql+psycopg://sav:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}@postgres:5432/sav}
     restart: "no"
     command: ["sav-analytics", "migrate"]
     depends_on:
@@ -66,7 +77,9 @@ services:
   api:
     <<: *app
     command: ["uvicorn", "sav_analytics.api:app", "--host", "0.0.0.0", "--port", "8000",
-              "--workers", "2", "--proxy-headers", "--forwarded-allow-ips", "*"]
+              "--workers", "2", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips",
+              "${SAV_PROXY_TRUST_IP:-172.31.242.2}"]
+    networks: [default, ingress]
     expose: ["8000"]
     deploy:
       resources:
@@ -92,11 +105,14 @@ services:
         limits: { cpus: "6", memory: 26g }
 
   proxy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
       SAV_DOMAIN: ${SAV_DOMAIN:?задайте SAV_DOMAIN}
-      SAV_MAX_UPLOAD: ${SAV_MAX_UPLOAD:-260MB}
+      SAV_MAX_UPLOAD: ${SAV_MAX_UPLOAD:-264MB}
+    networks:
+      ingress:
+        ipv4_address: ${SAV_PROXY_TRUST_IP:-172.31.242.2}
     ports: ["80:80", "443:443"]
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -124,6 +140,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: ${SAV_PROXY_SUBNET:-172.31.242.0/28}
 
 secrets:
   backup_passphrase:

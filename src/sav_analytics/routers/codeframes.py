@@ -34,7 +34,7 @@ from ..core.open_text import (
     text_profile,
 )
 from ..repository import InvalidUploadError, ProjectNotFoundError, ProjectRepository
-from .ai import ai_refusal
+from .ai import AiSettingsDep, ai_refusal, guarded_model
 
 router = APIRouter(
     prefix="/api/projects/{project_id}/codeframes", tags=["codeframes"], route_class=ProjectRoute
@@ -137,15 +137,18 @@ def code_questions(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     main: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
     fast: Annotated[ChatModel | None, Depends(get_fast_chat_model)],
 ) -> dict | JSONResponse:
     """Отмеченные открытые вопросы — в обработку: кодификаторы одной
     ревизией и по фоновой задаче кодирования на каждый."""
     project = _project(repository, project_id)
-    refusal = ai_refusal(request, project, main)
+    refusal = ai_refusal(request, project, main, settings)
     if refusal is not None:
         return refusal
     assert main is not None and fast is not None
+    main = guarded_model(main, repository, project_id, project, settings)
+    fast = guarded_model(fast, repository, project_id, project, settings)
     try:
         project = repository.create_codeframes(project_id, body.question_codes)
     except ProjectNotFoundError as exc:
@@ -172,13 +175,16 @@ def code_answers(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     main: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
     fast: Annotated[ChatModel | None, Depends(get_fast_chat_model)],
 ) -> dict | JSONResponse:
     project = _project(repository, project_id)
-    refusal = ai_refusal(request, project, main)
+    refusal = ai_refusal(request, project, main, settings)
     if refusal is not None:
         return refusal
     assert main is not None and fast is not None
+    main = guarded_model(main, repository, project_id, project, settings)
+    fast = guarded_model(fast, repository, project_id, project, settings)
     try:
         codeframe = repository._find_codeframe(project, codeframe_id)
     except ProjectNotFoundError as exc:
@@ -198,13 +204,15 @@ def revise_codebook(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     main: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
 ) -> dict | JSONResponse:
     """Правка справочника моделью по просьбе: результат — черновик в задаче."""
     project = _project(repository, project_id)
-    refusal = ai_refusal(request, project, main)
+    refusal = ai_refusal(request, project, main, settings)
     if refusal is not None:
         return refusal
     assert main is not None
+    main = guarded_model(main, repository, project_id, project, settings)
     try:
         codeframe = repository._find_codeframe(project, codeframe_id)
     except ProjectNotFoundError as exc:
@@ -282,8 +290,9 @@ def export_codeframe(
     project_id: UUID,
     codeframe_id: UUID,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
+    include_responses: bool = False,
 ) -> dict:
-    """Справочник и словарь правок для другого проекта.
+    """Справочник без текстов по умолчанию; словарь правок по явной опции.
 
     Словари — правки человека «текст → коды» и «текст → тон»: в другом
     массиве они применятся к тем же ответам без обращения к модели.
@@ -293,7 +302,7 @@ def export_codeframe(
         codeframe = repository._find_codeframe(project, codeframe_id)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail=_NOT_FOUND) from exc
-    coding = repository.coding(project_id, codeframe)
+    coding = repository.coding(project_id, codeframe) if include_responses else {}
     return {
         "format": "sav-analytics/codeframe",
         "version": 2,
@@ -308,7 +317,7 @@ def export_codeframe(
             }
             for theme in codeframe["themes"]
         ],
-        "dictionary": coding["dictionary"],
+        "dictionary": coding.get("dictionary", {}),
         "tones": coding.get("tones") or {},
     }
 

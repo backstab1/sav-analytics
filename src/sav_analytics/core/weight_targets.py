@@ -13,8 +13,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import IO, Any
 
-import xlsxwriter
-
+from .safe_excel import literal_workbook
 from .tabular_import import TabularImportError, read_table
 
 MAX_TEMPLATE_BYTES = 2 * 1024 * 1024
@@ -29,7 +28,7 @@ class WeightTargetError(ValueError):
 def build_target_template(definition: dict[str, Any]) -> bytes:
     """Книга целей по измерениям редактора: строка на категорию или ячейку."""
     output = BytesIO()
-    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    workbook = literal_workbook(output)
     sheet = workbook.add_worksheet("Цели")
     header = workbook.add_format({"bold": True, "bg_color": "#E8EEEA", "bottom": 1})
     locked = workbook.add_format({"font_color": "#6B7280"})

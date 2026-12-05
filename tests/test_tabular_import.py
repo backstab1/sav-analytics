@@ -158,3 +158,18 @@ def test_xlsx_first_sheet_becomes_a_project(tmp_path: Path) -> None:
     finally:
         app.dependency_overrides.clear()
 
+
+
+def test_xlsx_applies_separate_metadata_cap(tmp_path, monkeypatch) -> None:
+    import xlsxwriter
+
+    from sav_analytics.core import tabular_import
+
+    source = tmp_path / "ordinary.xlsx"
+    with xlsxwriter.Workbook(source) as book:
+        sheet = book.add_worksheet()
+        sheet.write_row(0, 0, ("Вопрос", "Ответ"))
+        sheet.write_row(1, 0, ("Пример", "Да"))
+    monkeypatch.setattr(tabular_import, "MAX_XML_METADATA_BYTES", 128)
+    with pytest.raises(tabular_import.TabularImportError, match="структуру и размер"):
+        tabular_import.convert_to_sav(source, tmp_path / "bounded.sav")

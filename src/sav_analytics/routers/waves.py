@@ -17,7 +17,7 @@ from ..assistant.models import ChatModel, ModelError
 from ..assistant.waves import request_matches
 from ..core.waves import read_wave
 from ..repository import InvalidUploadError, ProjectNotFoundError, ProjectRepository
-from .ai import ai_refusal
+from .ai import AiSettingsDep, ai_refusal, guarded_model
 
 router = APIRouter(prefix="/api/projects/{project_id}/waves", tags=["waves"])
 
@@ -101,13 +101,15 @@ def ai_match(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     model: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
 ) -> dict | JSONResponse:
     """ИИ предлагает пары для несопоставленных переменных — фоновой задачей."""
     project = _errors(lambda: repository.get(project_id))
-    refusal = ai_refusal(request, project, model)
+    refusal = ai_refusal(request, project, model, settings)
     if refusal is not None:
         return refusal
     assert model is not None
+    model = guarded_model(model, repository, project_id, project, settings)
     preview = _errors(lambda: repository.wave_preview(project_id, staging_id, body.mapping))
 
     def run(progress: ai_jobs.Progress) -> dict[str, Any]:

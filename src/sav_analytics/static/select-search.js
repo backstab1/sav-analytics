@@ -178,12 +178,16 @@ function enhanceVariableSelect(select, onChoose) {
   };
   select.addEventListener("change", sync);
   search.addEventListener("input", () => { filter(); menu.place(); });
+  menu.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    // toggle is asynchronous: resetting there can discard a freshly typed query.
+    search.value = "";
+    filter();
+  });
   menu.addEventListener("toggle", () => {
     const open = menu.matches(":popover-open");
     trigger.setAttribute("aria-expanded", String(open));
     if (!open) return;
-    search.value = "";
-    filter();
     menu.place();
     search.focus({ preventScroll: true });
   });

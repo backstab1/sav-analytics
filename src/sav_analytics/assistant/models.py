@@ -108,10 +108,10 @@ class OpenAICompatibleModel:
         try:
             response = self._client.post("/chat/completions", json=body)
         except httpx.HTTPError as exc:
-            raise ModelError(f"Провайдер модели недоступен: {exc}") from exc
+            raise ModelError("Провайдер модели недоступен.") from exc
         if response.status_code >= 400:
             raise ModelError(
-                f"Провайдер модели ответил {response.status_code}: {response.text[:500]}"
+                f"Провайдер модели ответил HTTP {response.status_code}."
             )
         try:
             message = response.json()["choices"][0]["message"]

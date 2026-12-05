@@ -24,6 +24,7 @@ def error_response(
     request_id = request_id_from(request)
     response_headers = dict(headers or {})
     response_headers[REQUEST_ID_HEADER] = request_id
+    response_headers.setdefault("Cache-Control", "no-store")
     return JSONResponse(
         status_code=status_code,
         headers=response_headers,
