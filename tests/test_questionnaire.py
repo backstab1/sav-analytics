@@ -90,6 +90,11 @@ def project(tmp_path: Path) -> Iterator[dict]:
             ).json()["id"]
             context.update(client=client, project_id=project_id)
             context["base"] = f"/api/projects/{project_id}"
+            ai_url = f"/api/projects/{context['project_id']}/ai"
+            state = client.get(ai_url).json()
+            assert client.put(ai_url, json={
+                "acknowledged": True, "consent_profile": state["consent_profile"],
+            }).status_code == 200
             yield context
     finally:
         app.dependency_overrides.pop(get_repository, None)
@@ -198,9 +203,14 @@ def test_questionnaire_needs_configured_model_and_enabled_ai(project) -> None:
 
 def test_switching_ai_does_not_touch_configuration_or_history(project) -> None:
     before = _project(project)
-    project["client"].put(f"{project['base']}/ai", json={"acknowledged": True})
+    url = f"{project['base']}/ai"
+    state = project["client"].get(url).json()
+    response = project["client"].put(
+        url, json={"acknowledged": True, "consent_profile": state["consent_profile"]},
+    )
+    assert response.status_code == 200
     after = _project(project)
-    assert after["ai"] == {"enabled": True, "acknowledged": True}
+    assert after["ai"]["enabled"] and after["ai"]["acknowledged"]
     assert after["configuration"]["questions"] == before["configuration"]["questions"]
     history = project["client"].get(f"{project['base']}/history").json()
     assert history["undo"] == 0
@@ -405,3 +415,37 @@ def test_uploaded_questionnaire_text_is_kept_for_the_ai_report(project) -> None:
     stored = stored_questionnaire(project["repository"].root / project["project_id"])
     assert stored["filename"] == "anketa.txt"
     assert "Ваш пол?" in stored["text"]
+
+
+def test_model_requires_current_consent_and_revocation_stops_later_calls(project):
+    project["model"] = ScriptedModel([])
+    url = f"{project['base']}/ai"
+    client = project["client"]
+    assert client.put(url, json={"acknowledged": False}).status_code == 200
+    rejected = _upload(project)
+    assert rejected.status_code == 409
+    assert rejected.json()["error_code"] == "AI_CONSENT_REQUIRED"
+    assert client.put(url, json={"acknowledged": True}).status_code == 409
+    assert project["model"].requests == []
+
+
+def test_previously_granted_model_is_closed_after_revocation(project):
+    from uuid import UUID
+
+    from sav_analytics.ai_consent import ProjectModel, consent_id, profile
+    from sav_analytics.api_dependencies import get_settings
+    from sav_analytics.jobs.runtime import JobFailure
+    from sav_analytics.settings import Settings
+
+    project_id = UUID(project["project_id"])
+    repo = project["repository"]
+    expected = profile(get_settings())
+    assert profile(Settings(assistant_base_url="https://different.example")) != expected
+    grant = consent_id(repo.get(project_id), expected)
+    assert grant
+    mock = ScriptedModel([])
+    wrapper = ProjectModel(mock, repo, project_id, expected, grant)
+    project["client"].put(f"{project['base']}/ai", json={"enabled": False})
+    with pytest.raises(JobFailure, match="отозвано"):
+        wrapper.complete("system", [], [])
+    assert not mock.requests

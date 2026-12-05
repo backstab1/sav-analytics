@@ -92,6 +92,11 @@ def project(tmp_path: Path) -> Iterator[dict]:
                 base=f"/api/projects/{created['id']}",
                 second=second,
             )
+            ai_url = f"/api/projects/{context['project_id']}/ai"
+            state = client.get(ai_url).json()
+            assert client.put(ai_url, json={
+                "acknowledged": True, "consent_profile": state["consent_profile"],
+            }).status_code == 200
             yield context
     finally:
         app.dependency_overrides.clear()

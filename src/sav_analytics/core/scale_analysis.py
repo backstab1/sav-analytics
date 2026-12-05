@@ -11,13 +11,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import pandas as pd
-import xlsxwriter
 from scipy import stats
 
 from .association import AssociationError, load_analysis_data, numeric_analysis_series
 from .filtering import FilterError
 from .not_applicable import applicable_series
 from .research_methods import MethodError
+from .safe_excel import literal_workbook
 from .waves import wave_view
 
 TITLES = {
@@ -294,9 +294,7 @@ def _paired(result: dict, x: np.ndarray, w: np.ndarray) -> None:
 def analysis_bundle(result: dict[str, Any]) -> str:
     """Export this exact result, never a second calculation or respondent-level data."""
     workbook_bytes = BytesIO()
-    with xlsxwriter.Workbook(workbook_bytes, {
-        "in_memory": True, "strings_to_formulas": False, "strings_to_urls": False,
-    }) as workbook:
+    with literal_workbook(workbook_bytes) as workbook:
         sheet = workbook.add_worksheet("Analysis")
         header = workbook.add_format({"bold": True, "bg_color": "#DCEFE5"})
         number = workbook.add_format({"num_format": "0.000000"})

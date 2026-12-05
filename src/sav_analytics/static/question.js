@@ -26,7 +26,7 @@ function fillEditor(question) {
   document.querySelector("#ranking-encoding-field").hidden = question.question_type !== "ranking";
   document.querySelector("#question-role").value = question.role;
   document.querySelector("#question-included").checked = question.included_in_report;
-  document.querySelector("#question-base-filter").innerHTML = '<option value="">Стандартная база</option>' + configuredFilters().map(filter => `<option value="${filter.id}" ${question.base_filter_id === filter.id ? "selected" : ""}>${escapeHtml(filter.name)}</option>`).join("");
+  document.querySelector("#question-base-filter").innerHTML = '<option value="">Стандартная база</option>' + configuredFilters().map(filter => `<option value="${escapeAttribute(filter.id)}" ${question.base_filter_id === filter.id ? "selected" : ""}>${escapeHtml(filter.name)}</option>`).join("");
   document.querySelector("#editor-error").hidden = true;
   renderQuestionReview(question);
   renderQuestionMembers(question);

@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -31,6 +32,13 @@ _DUMMY_HASH = _hasher.hash(secrets.token_hex(16))
 
 class AuthError(ValueError):
     """Ошибка с текстом для человека."""
+
+
+@dataclass(frozen=True)
+class VerifiedCredentials:
+    user: dict[str, Any]
+    password_hash: str = field(repr=False)
+    updated_at: datetime
 
 
 def hash_password(password: str) -> str:
@@ -97,7 +105,7 @@ class AuthStore:
             rows = connection.execute(sa.select(users).order_by(users.c.username)).all()
         return [_public_user(row) for row in rows]
 
-    def authenticate(self, username: str, password: str) -> dict[str, Any] | None:
+    def authenticate(self, username: str, password: str) -> VerifiedCredentials | None:
         """Пользователь по имени и паролю или None; хэш при надобности обновляется."""
         try:
             name = normalize_username(username)
@@ -116,8 +124,21 @@ class AuthStore:
         if _hasher.check_needs_rehash(stored):
             values["password_hash"] = _hasher.hash(password)
         with self.engine.begin() as connection:
-            connection.execute(users.update().where(users.c.id == row.id).values(**values))
-        return _public_user(row)
+            updated = connection.execute(
+                users.update()
+                .where(
+                    users.c.id == row.id,
+                    users.c.active.is_(True),
+                    users.c.password_hash == stored,
+                    users.c.updated_at == row.updated_at,
+                )
+                .values(**values)
+            ).rowcount
+        if updated != 1:
+            return None
+        return VerifiedCredentials(
+            _public_user(row), values.get("password_hash", stored), row.updated_at,
+        )
 
     def update_user(
         self,
@@ -127,6 +148,7 @@ class AuthStore:
         active: bool | None = None,
         display_name: str | None = None,
         password: str | None = None,
+        expected_password_hash: str | None = None,
     ) -> dict[str, Any]:
         values: dict[str, Any] = {"updated_at": utcnow()}
         if role is not None:
@@ -141,9 +163,16 @@ class AuthStore:
             values["password_hash"] = hash_password(password)
         values = {key: value for key, value in values.items() if value is not None}
         with self.engine.begin() as connection:
-            current = connection.execute(sa.select(users).where(users.c.id == user_id)).first()
+            current = connection.execute(
+                sa.select(users).where(users.c.id == user_id).with_for_update()
+            ).first()
             if current is None:
                 raise LookupError(user_id)
+            if expected_password_hash is not None and (
+                not current.active
+                or not hmac.compare_digest(current.password_hash, expected_password_hash)
+            ):
+                raise AuthError("Состояние учётной записи изменилось. Войдите заново.")
             demoting = (role is not None and role != "admin") or active is False
             if current.role == "admin" and current.active and demoting:
                 admins = connection.execute(
@@ -186,13 +215,13 @@ class AuthStore:
             raise AuthError("Текущий пароль неверен.") from exc
         if new == current:
             raise AuthError("Новый пароль совпадает с текущим.")
-        self.update_user(user_id, password=new)
+        self.update_user(user_id, password=new, expected_password_hash=row.password_hash)
 
     # Сессии ---------------------------------------------------------------------
 
     def create_session(
         self,
-        user_id: str,
+        verified: VerifiedCredentials,
         *,
         ttl: timedelta,
         ip: str | None,
@@ -202,7 +231,19 @@ class AuthStore:
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         now = utcnow()
+        user_id = verified.user["id"]
         with self.engine.begin() as connection:
+            current = connection.execute(
+                sa.select(users.c.active, users.c.password_hash, users.c.updated_at)
+                .where(users.c.id == user_id)
+                .with_for_update()
+            ).first()
+            if current is None or (
+                not current.active
+                or current.updated_at != verified.updated_at
+                or not hmac.compare_digest(current.password_hash, verified.password_hash)
+            ):
+                raise AuthError("Состояние учётной записи изменилось. Войдите заново.")
             connection.execute(
                 sessions.insert().values(
                     id=token_digest(token),

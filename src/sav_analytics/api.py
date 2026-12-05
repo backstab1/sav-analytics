@@ -25,6 +25,7 @@ from .api_errors import REQUEST_ID_HEADER, error_response, http_error_code, requ
 from .auth.middleware import security_middleware
 from .auth.routes import admin as admin_router
 from .auth.routes import router as auth_router
+from .body_limits import BodyLimitMiddleware
 from .configuration_revision import (
     ConfigurationConflictError,
     bind_expected_revision,
@@ -64,7 +65,7 @@ from .routers import (
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(get_settings())
-    cleanup = asyncio.create_task(expire_survey_drafts())
+    cleanup = asyncio.create_task(expire_public_intake_data())
     try:
         yield
     finally:
@@ -73,13 +74,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await cleanup
 
 
-async def expire_survey_drafts() -> None:
+async def expire_public_intake_data() -> None:
     while True:
         await asyncio.sleep(900)
         try:
             await asyncio.to_thread(survey_programming.purge_expired, get_settings())
         except Exception:  # noqa: BLE001
             logger.exception("Survey draft cleanup failed")
+        try:
+            await asyncio.to_thread(demo_requests.purge_expired, get_settings())
+        except Exception:  # noqa: BLE001
+            logger.exception("Demo request cleanup failed")
 
 
 app = FastAPI(title="sav-analytics API", version="0.1.0", lifespan=lifespan)
@@ -88,6 +93,7 @@ _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 # Добавленный раньше middleware оказывается внутри: проверка доступа идёт
 # после того, как `request_context` присвоил запросу идентификатор.
+app.add_middleware(BodyLimitMiddleware)
 app.middleware("http")(security_middleware)
 
 
@@ -123,13 +129,16 @@ async def request_context(request: Request, call_next):
     token = bind_expected_revision(expected_revision)
     started = time.perf_counter()
     try:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:  # noqa: BLE001 — no raw exception reaches an access logger
+            response = await unexpected_error_handler(request, exc)
         response.headers[REQUEST_ID_HEADER] = request_id_from(request)
         if request.url.path.startswith("/api/"):
             metrics.observe_request(
                 request.method, response.status_code, time.perf_counter() - started
             )
-        if request.url.path.startswith("/api/survey-programming"):
+        if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
     finally:
@@ -155,7 +164,21 @@ async def request_validation_handler(
         request,
         status_code=422,
         error_code="REQUEST_VALIDATION_FAILED",
-        detail=jsonable_encoder(exc.errors()),
+        detail=jsonable_encoder([
+            {
+                "type": entry["type"],
+                "loc": [
+                    piece if not isinstance(piece, str) or len(piece) < 80 else "field"
+                    for piece in entry["loc"]
+                ],
+                "msg": (
+                    "Проверьте поле."
+                    if request.url.path.startswith(("/api/auth/", "/api/admin/"))
+                    else "Проверьте поле." if entry["type"] == "value_error" else entry["msg"]
+                ),
+            }
+            for entry in exc.errors()
+        ]),
     )
 
 
@@ -214,12 +237,7 @@ async def weight_not_usable_handler(
 async def invalid_project_handler(
     request: Request, exc: InvalidStoredProjectError
 ) -> JSONResponse:
-    logger.exception(
-        "Invalid stored project on %s",
-        request.url.path,
-        exc_info=exc,
-        extra={"request_id": request_id_from(request)},
-    )
+    _log_safe_failure("Invalid stored project", request, exc)
     return error_response(
         request,
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -228,14 +246,17 @@ async def invalid_project_handler(
     )
 
 
-@app.exception_handler(Exception)
-async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception(
-        "Unexpected API error on %s",
-        request.url.path,
-        exc_info=exc,
+def _log_safe_failure(event: str, request: Request, exc: Exception) -> None:
+    route = getattr(request.scope.get("route"), "path", "unknown")
+    logger.error(
+        "%s: %s (%s)", event, route, type(exc).__name__,
         extra={"request_id": request_id_from(request)},
     )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    _log_safe_failure("Unexpected API error", request, exc)
     return error_response(
         request,
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

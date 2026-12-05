@@ -92,5 +92,6 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-Лицензия распространяется на шрифты Inter, Inter Tight, JetBrains Mono и Unbounded
-в этом каталоге (пакеты @fontsource-variable, версия 5.1.1).
+Уведомление относится к семейству Inter. Уведомления для других семейств
+приведены в каталоге licenses. Исходные веб-шрифты в проекте
+распространялись в составе пакетов @fontsource-variable.

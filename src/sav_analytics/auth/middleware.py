@@ -74,19 +74,18 @@ async def security_middleware(
     from ..api_dependencies import get_settings
 
     settings = get_settings()
-    limit = settings.max_upload_bytes + 1024 * 1024
-    length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > limit:
+    path = request.url.path
+    if settings.harden_public_routes and (
+        path in {"/docs", "/redoc", "/openapi.json", "/api/auth/setup"}
+        or path.startswith(("/docs/", "/redoc/", "/prototypes/"))
+        or path == "/prototypes"
+    ):
         return _secure(
             error_response(
-                request,
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                error_code="PAYLOAD_TOO_LARGE",
-                detail="Запрос больше допустимого размера.",
+                request, status_code=404, error_code="NOT_FOUND", detail="Страница не найдена.",
             ),
             settings,
         )
-    path = request.url.path
     if not settings.auth_enabled or not path.startswith("/api/") or path in PUBLIC:
         return _secure(await call_next(request), settings)
 
@@ -138,9 +137,15 @@ async def security_middleware(
         response = await call_next(request)
     finally:
         reset_actor(token_actor)
-    if method not in SAFE_METHODS or _DOWNLOAD.search(path):
+    sensitive_read = path.endswith("/data/rows") or (
+        "/codeframes/" in path and path.endswith("/answers")
+    )
+    if method not in SAFE_METHODS or _DOWNLOAD.search(path) or sensitive_read:
         match = _PROJECT.match(path)
-        action = "download" if method in SAFE_METHODS else "change"
+        action = (
+            "data.read" if sensitive_read and method in SAFE_METHODS
+            else "download" if method in SAFE_METHODS else "change"
+        )
         if path.startswith("/api/auth/sessions"):
             action = "auth.sessions_closed"
         elif path.startswith("/api/auth/"):

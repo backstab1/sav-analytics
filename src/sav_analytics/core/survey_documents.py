@@ -6,8 +6,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import zipfile
-from io import BytesIO
 from pathlib import Path
 
 from .questionnaire import (
@@ -16,6 +14,7 @@ from .questionnaire import (
     QuestionnaireError,
     extract_text,
 )
+from .questionnaire_process import extract_isolated
 
 _OLE = bytes.fromhex("D0CF11E0A1B11AE1")
 
@@ -69,21 +68,12 @@ def read_source(name: str, data: bytes) -> str:
         raise QuestionnaireError("Поддерживаются DOC, DOCX, PDF с текстовым слоем и TXT.")
     if not data or len(data) > MAX_QUESTIONNAIRE_BYTES:
         raise QuestionnaireError("Загрузите непустой файл анкеты размером до 30 МБ.")
-    if extension == ".docx":
-        try:
-            with zipfile.ZipFile(BytesIO(data)) as archive:
-                if archive.getinfo("word/document.xml").file_size > MAX_QUESTIONNAIRE_BYTES:
-                    raise QuestionnaireError("Документ DOCX слишком большой после распаковки.")
-        except (zipfile.BadZipFile, KeyError) as exc:
-            raise QuestionnaireError(
-                "Файл DOCX повреждён или не является документом Word."
-            ) from exc
     if extension == ".txt" and data.startswith((b"\xff\xfe", b"\xfe\xff")):
         try:
             data = data.decode("utf-16").encode("utf-8")
         except UnicodeError as exc:
             raise QuestionnaireError("Некорректная кодировка TXT.") from exc
-    text = _legacy_text(data) if extension == ".doc" else extract_text(name, data)
+    text = _legacy_text(data) if extension == ".doc" else extract_isolated(name, data)
     if len(text) > MAX_TEXT_CHARS:
         raise QuestionnaireError(f"Текст анкеты превышает {MAX_TEXT_CHARS:,} символов.")
     return text

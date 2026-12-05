@@ -14,7 +14,7 @@ from ..api_errors import request_id_from
 from ..repository import ProjectNotFoundError, ProjectRepository
 from ..settings import Settings
 from .middleware import auth_store, client_ip
-from .store import MIN_PASSWORD_LENGTH, AuthError
+from .store import MIN_PASSWORD_LENGTH, AuthError, VerifiedCredentials
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -51,15 +51,20 @@ class UserUpdate(BaseModel):
 
 
 def _start_session(
-    request: Request, response: Response, settings: Settings, user: dict[str, Any]
+    request: Request, response: Response, settings: Settings, verified: VerifiedCredentials | None,
 ) -> dict[str, Any]:
+    if verified is None:
+        raise HTTPException(status_code=401, detail="Состояние учётной записи изменилось.")
     store = auth_store(settings)
-    token, csrf = store.create_session(
-        user["id"],
-        ttl=timedelta(hours=settings.session_ttl_hours),
-        ip=client_ip(request),
-        user_agent=request.headers.get("user-agent"),
-    )
+    try:
+        token, csrf = store.create_session(
+            verified,
+            ttl=timedelta(hours=settings.session_ttl_hours),
+            ip=client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     response.set_cookie(
         settings.session_cookie,
         token,
@@ -69,7 +74,7 @@ def _start_session(
         samesite="lax",
         path="/",
     )
-    return {"user": _short(user), "csrf_token": csrf}
+    return {"user": _short(verified.user), "csrf_token": csrf}
 
 
 def _short(user: dict[str, Any]) -> dict[str, Any]:
@@ -118,13 +123,14 @@ def login(
             detail=f"Слишком много неудачных попыток. Повторите через "
             f"{settings.login_lockout_minutes} минут.",
         )
-    user = store.authenticate(body.username, body.password)
-    if user is None:
+    verified = store.authenticate(body.username, body.password)
+    if verified is None:
         store.audit("auth.login_failed", username=name, ip=ip,
                     request_id=request_id_from(request))
         raise HTTPException(status_code=401, detail="Неверное имя или пароль.")
-    store.audit("auth.login", user=user, ip=ip, request_id=request_id_from(request))
-    return _start_session(request, response, settings, user)
+    result = _start_session(request, response, settings, verified)
+    store.audit("auth.login", user=verified.user, ip=ip, request_id=request_id_from(request))
+    return result
 
 
 @router.post("/setup", status_code=status.HTTP_201_CREATED)
@@ -154,7 +160,9 @@ def setup(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     store.audit("auth.setup", user=user, ip=client_ip(request),
                 request_id=request_id_from(request))
-    return _start_session(request, response, settings, user)
+    return _start_session(
+        request, response, settings, store.authenticate(body.username, body.password),
+    )
 
 
 @router.post("/logout")
@@ -193,7 +201,9 @@ def change_password(
     except AuthError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # Прежние сессии завершены сменой пароля; эта открывается заново.
-    return _start_session(request, response, settings, user)
+    return _start_session(
+        request, response, settings, store.authenticate(user["username"], body.new),
+    )
 
 
 # Личный кабинет ---------------------------------------------------------------
