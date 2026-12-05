@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import ai_jobs
+from ..ai_consent import consent_id, profile
 from ..api_dependencies import get_long_chat_model, get_repository
 from ..assistant.models import ChatModel
 from ..autoreport_jobs import build_inputs, run_plan
@@ -21,7 +22,7 @@ from ..core import autoreport
 from ..core.docx_report import build_docx
 from ..core.questionnaire import stored_questionnaire
 from ..repository import ProjectNotFoundError, ProjectRepository
-from .ai import ai_refusal
+from .ai import AiSettingsDep, ai_refusal, guarded_model
 
 router = APIRouter(prefix="/api/projects/{project_id}/autoreport", tags=["autoreport"])
 
@@ -137,12 +138,14 @@ def start_plan(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     model: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
 ) -> dict | JSONResponse:
     project, _directory_path = _directory(repository, project_id)
-    refusal = ai_refusal(request, project, model)
+    refusal = ai_refusal(request, project, model, settings)
     if refusal is not None:
         return refusal
     assert model is not None
+    model = guarded_model(model, repository, project_id, project, settings)
     return ai_jobs.start_job(
         repository,
         str(project_id),
@@ -189,9 +192,10 @@ def start_build(
     request: Request,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
     model: Annotated[ChatModel | None, Depends(get_long_chat_model)],
+    settings: AiSettingsDep,
 ) -> dict | JSONResponse:
     project, directory = _directory(repository, project_id)
-    refusal = ai_refusal(request, project, model)
+    refusal = ai_refusal(request, project, model, settings)
     if refusal is not None:
         return refusal
     assert model is not None
@@ -203,7 +207,9 @@ def start_build(
         str(project_id),
         "autoreport_build",
         "Сборка автоотчёта",
-        build_inputs(project, state, body.overwrite),
+        build_inputs(project, state, body.overwrite) | {
+            "consent_id": consent_id(project, profile(settings)),
+        },
         subject="autoreport",
     )
 

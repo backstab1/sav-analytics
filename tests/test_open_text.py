@@ -154,6 +154,11 @@ def project(tmp_path: Path) -> Iterator[dict]:
             base = f"/api/projects/{created['id']}"
             client.patch(f"{base}/questions/WHY", json={"question_type": "open_text"})
             context.update(client=client, project_id=created["id"], base=base)
+            ai_url = f"/api/projects/{context['project_id']}/ai"
+            state = client.get(ai_url).json()
+            assert client.put(ai_url, json={
+                "acknowledged": True, "consent_profile": state["consent_profile"],
+            }).status_code == 200
             yield context
     finally:
         app.dependency_overrides.clear()
@@ -355,7 +360,9 @@ def test_deleted_code_leaves_answers_and_dictionary(project) -> None:
     assert updated.status_code == 200, updated.text
     stored = updated.json()["configuration"]["codeframes"][0]
     assert stored["instruction"] == "Бренды отдельно" and stored["multi"] is False
-    exported = project["client"].get(f"{url}/export").json()
+    safe_export = project["client"].get(f"{url}/export").json()
+    assert not safe_export["dictionary"] and not safe_export["tones"]
+    exported = project["client"].get(f"{url}/export", params={"include_responses": True}).json()
     assert exported["dictionary"] == {"цены высокие": []}
     assert names["Высокие цены"]["id"] not in {theme["id"] for theme in exported["themes"]}
 
@@ -553,7 +560,9 @@ def test_manual_tone_goes_to_dictionary_and_filters_rows(project) -> None:
     summary = project["client"].get(f"{url}/summary").json()
     assert summary["tones"]["counts"]["neutral"] == 1
 
-    exported = project["client"].get(f"{url}/export").json()
+    safe_export = project["client"].get(f"{url}/export").json()
+    assert not safe_export["dictionary"] and not safe_export["tones"]
+    exported = project["client"].get(f"{url}/export", params={"include_responses": True}).json()
     assert exported["tones"] == {"дорого": "neutral"}
 
     cleared = project["client"].put(f"{url}/answers/tone", json={"key": "Дорого", "tone": None})

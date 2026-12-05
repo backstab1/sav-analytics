@@ -1,18 +1,22 @@
 from __future__ import annotations
 
-import io
 import re
+import tempfile
 import zipfile
+from collections.abc import Callable
+from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Annotated
-from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
+from starlette.types import Receive, Scope, Send
 
 from .. import report_versions
 from ..api_dependencies import get_repository
 from ..api_presentation import ProjectRoute
+from ..configuration_revision import current_expected_revision
 from ..core import report_books
 from ..core.preflight import PreflightBlockedError, run_preflight
 from ..jobs import dispatch
@@ -26,18 +30,44 @@ from ..report_cache import (
 from ..report_jobs import get_report_job, job_payload, start_report_job
 from ..repository import ProjectNotFoundError, ProjectRepository
 
+_BUNDLE_ITEMS = 30
+_BUNDLE_BYTES = 128 * 1024 * 1024
+_BUNDLE_SLOTS = BoundedSemaphore(2)
+
 router = APIRouter(
     prefix="/api/projects/{project_id}/reports", tags=["reports"], route_class=ProjectRoute
 )
+
+
+def _report_request_snapshot(
+    repository: ProjectRepository, project_id: UUID, book_id: str | None,
+) -> dict:
+    try:
+        project = repository.get(project_id)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+    # Проверяем тот же снимок, который уйдёт в preflight или в задание.
+    # Обычный 409 не даёт клиенту автоматически повторить сборку на новой ревизии.
+    configuration = project["configuration"]
+    expected = current_expected_revision()
+    if (expected is not None and expected != configuration["revision"]) or (
+        book_id is not None and book_id != configuration.get("active_report_id")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Книга или настройки изменились. Обновите проект и запустите выгрузку заново.",
+        )
+    return project
 
 
 @router.get("/preflight")
 def report_preflight(
     project_id: UUID,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
+    book_id: str | None = None,
 ) -> dict:
+    project = _report_request_snapshot(repository, project_id, book_id)
     try:
-        project = repository.get(project_id)
         source = repository.source_path(project_id, project)
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
@@ -60,11 +90,9 @@ def report_history(
 def prepare_project_report(
     project_id: UUID,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
+    book_id: str | None = None,
 ) -> dict:
-    try:
-        project = repository.get(project_id)
-    except ProjectNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Проект не найден.") from exc
+    project = _report_request_snapshot(repository, project_id, book_id)
     # Готовый артефакт этой ревизии уже прошёл проверку при сборке, а повторный
     # preflight стоил бы лишнего чтения SAV на каждом скачивании.
     if get_cached_report(repository, project_id, project) is None:
@@ -104,39 +132,81 @@ def prepare_all_report_books(
     return {"books": result}
 
 
+class _BundleResponse(FileResponse):
+    def __init__(self, path: Path, filename: str, cleanup: Callable[[], None]) -> None:
+        super().__init__(path, media_type="application/zip", filename=filename)
+        self.cleanup = cleanup
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Keep the temporary file open to responses only, including aborted sends.
+        scope = {**scope, "extensions": {**scope.get("extensions", {})}}
+        scope["extensions"].pop("http.response.pathsend", None)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.cleanup()
+
+
 @router.get("/bundle.zip")
 def download_report_bundle(
     project_id: UUID,
     repository: Annotated[ProjectRepository, Depends(get_repository)],
-    artifact: Annotated[list[str], Query()],
+    artifact: Annotated[list[str], Query(min_length=1, max_length=_BUNDLE_ITEMS)],
 ) -> Response:
     """Готовые сборки одним архивом: Excel и statistics.txt каждой книги."""
     try:
         project = repository.get(project_id)
-        prepared = [get_report_artifact(repository, project_id, item) for item in artifact]
+        prepared = [
+            get_report_artifact(repository, project_id, item) for item in dict.fromkeys(artifact)
+        ]
     except ProjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Проект не найден.") from exc
     except ReportArtifactNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Артефакт отчёта не найден.") from exc
-    buffer = io.BytesIO()
+    entries: list[tuple[Path, str]] = []
     used: set[str] = set()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for index, item in enumerate(prepared, start=1):
-            stem = _safe_name(item.book or f"Отчёт {index}")
-            # Названия книг не обязаны быть разными.
-            if stem in used:
-                stem = f"{stem} ({index})"
-            used.add(stem)
-            archive.write(item.topline_path, f"{stem}_topline.xlsx")
-            archive.write(item.statistics_path, f"{stem}_statistics.txt")
-            if item.presentation_path is not None:
-                archive.write(item.presentation_path, f"{stem}.pptx")
-    filename = f"{_safe_name(str(project['name']))}_книги.zip"
-    return Response(
-        buffer.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
+    for index, item in enumerate(prepared, start=1):
+        base = _safe_name(item.book or f"Отчёт {index}")
+        stem = base
+        while stem in used:
+            stem += f" ({index})"
+        used.add(stem)
+        entries.extend([
+            (item.topline_path, f"{stem}_topline.xlsx"),
+            (item.statistics_path, f"{stem}_statistics.txt"),
+        ])
+        if item.presentation_path is not None:
+            entries.append((item.presentation_path, f"{stem}.pptx"))
+    try:
+        if sum(path.stat().st_size for path, _ in entries) > _BUNDLE_BYTES:
+            raise HTTPException(
+                status_code=413, detail="Архив слишком большой. Скачайте книги отдельно.",
+            )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Артефакт отчёта не найден.") from exc
+
+    if not _BUNDLE_SLOTS.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Формируются другие архивы. Повторите позже.")
+    path_to_remove: Path | None = None
+
+    def cleanup() -> None:
+        try:
+            if path_to_remove is not None:
+                path_to_remove.unlink(missing_ok=True)
+        finally:
+            _BUNDLE_SLOTS.release()
+
+    try:
+        with tempfile.NamedTemporaryFile(prefix="sav-bundle-", suffix=".zip", delete=False) as tmp:
+            path_to_remove = Path(tmp.name)
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as archive:
+                for path, name in entries:
+                    archive.write(path, name)
+        filename = f"{_safe_name(str(project['name']))}_книги.zip"
+        return _BundleResponse(path_to_remove, filename, cleanup)
+    except BaseException:
+        cleanup()
+        raise
 
 
 @router.get("/jobs/{job_id}")

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from .ai_consent import ProjectModel, consent_id, profile
 from .ai_jobs import JobFailure, Progress
 from .api_dependencies import get_long_chat_model, get_settings
 from .assistant.autoreport import request_plan, request_texts
@@ -37,6 +38,12 @@ def _build_job(context: JobContext) -> dict[str, Any]:
     model = get_long_chat_model(get_settings())
     if model is None:
         raise JobFailure("Провайдер ИИ не настроен.", "AI_NOT_CONFIGURED")
+    expected = profile(get_settings())
+    job_consent = context.payload.get("consent_id")
+    current_consent = consent_id(_project(context.repository, project_id), expected)
+    if not job_consent or job_consent != current_consent:
+        raise JobFailure("Подтверждение отправки данных изменилось.", "AI_CONSENT_REQUIRED")
+    model = ProjectModel(model, context.repository, project_id, expected, job_consent)
     return run_build(
         context.repository, project_id, model, context.payload["overwrite"], context.progress,
         job=context,
@@ -129,7 +136,10 @@ def run_build(
     project = _project(repository, project_id)
     if not (project.get("ai") or {}).get("enabled", True):
         raise JobFailure("ИИ для этого проекта выключен.", "AI_DISABLED")
-    if job is not None and build_inputs(project, state, overwrite) != job.payload:
+    if job is not None and any(
+        job.payload.get(key) != value
+        for key, value in build_inputs(project, state, overwrite).items()
+    ):
         raise JobFailure(
             "Бриф, план или массив изменились. Запустите сборку заново.", "AUTOREPORT_CONFLICT",
         )

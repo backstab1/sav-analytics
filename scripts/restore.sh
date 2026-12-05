@@ -63,7 +63,7 @@ while IFS='|' read -r id generation checksum; do
     if [ ! -f "$directory/source.sav" ]; then
         echo "нет рабочего SAV у $id" >&2
         MISSING=$((MISSING + 1))
-    elif [ -n "$checksum" ] && ! printf '%s  %s\n' "$checksum" "$directory/source.sav" | sha256sum -c --status; then
+    elif [ -n "$checksum" ] && ! printf '%s  %s\n' "$checksum" "$directory/source.sav" | sha256sum -c >/dev/null; then
         echo "не совпадает SHA рабочего SAV у $id" >&2
         MISSING=$((MISSING + 1))
     fi
