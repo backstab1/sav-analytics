@@ -368,9 +368,7 @@ function closeQuestionEditor() {
   if (currentProject) renderTable();
 }
 
-/* Ниже этой ширины инспектор перестаёт помещаться третьей колонкой и
-   выезжает поверх списка. Порог один на все инспекторы: раньше у
-   баннера был свой, потому что он был шире остальных. */
+/* На узких экранах все инспекторы открываются поверх списка. */
 const slideOverQuery = window.matchMedia("(max-width: 1080px)");
 
 function openEditors() {
@@ -980,8 +978,6 @@ function renderSummary(inspection, questions) {
   document.querySelector("#export-toggle").title = reportStateSummary();
 }
 
-// Числа разделов в рельсе: раньше их вообще не было видно, пока не
-// откроешь вкладку.
 function renderRailCounts(questions) {
   const counts = { questions: questions.length };
   document.querySelectorAll("#section-nav em[data-count]").forEach(slot => {
@@ -1047,8 +1043,6 @@ function renderTable() {
     && matchesStructureSearch(question.code, question.label, originalQuestionLabel(question))
   );
   updateStructureSearchCount(questions.length, allQuestions.length);
-  // Код вынесен в свою колонку: раньше он был приклеен к названию, и
-  // колонка «Вопрос» забирала 76% ширины ни на что.
   const shownSelected = questions.length > 0
     && questions.every(question => selectedQuestionCodes.has(question.code));
   document.querySelector("#table-head").innerHTML =

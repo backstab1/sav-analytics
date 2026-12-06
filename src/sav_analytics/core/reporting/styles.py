@@ -72,8 +72,7 @@ class ReportFormats:
             fmt = self._workbook.add_format(
                 {"font_name": FONT, "font_size": 10, **properties}
             )
-            # Запись листа хранит смысл строки вместе с оформлением. Свойства
-            # ячейки Excel и отображение чисел в книге остаются прежними.
+            # Запись для предпросмотра хранит роль строки вместе с оформлением.
             if metric_unit is not None and isinstance(fmt, dict):
                 fmt["metric_unit"] = metric_unit
             self._cache[key] = fmt

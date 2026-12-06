@@ -6,7 +6,7 @@
    варианты скрываются, группа без совпадений — тоже, Enter выбирает первый
    найденный, стрелка вниз переводит фокус в сам список. Списки собираются
    редакторами на лету, поэтому поле ставится наблюдателем, а не каждым
-   редактором отдельно. Классический скрипт после app.js (см. решение 016). */
+   редактором отдельно. */
 
 const SEARCH_MIN = 12;
 
@@ -68,8 +68,7 @@ function enhanceSelect(select) {
 
 function scanSelects() {
   document.querySelectorAll("#workspace select:not(.select-search-ready)").forEach(select => {
-    // В редакторе переменной поле поиска над каждым выбором вопроса удваивало
-    // строки условия и шумело больше, чем помогало (решение 026).
+    // В редакторе переменной поиск занимает лишнюю строку в каждом условии.
     if (select.options.length >= SEARCH_MIN && !select.multiple && !select.dataset.noSearch
       && !select.closest(".variable-editor")) {
       enhanceSelect(select);

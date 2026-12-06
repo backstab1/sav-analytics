@@ -274,9 +274,7 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
     page.click("#save-question")
     expect(page.locator("#table-body")).to_contain_text("Основная марка", timeout=UI_TIMEOUT)
 
-    # Перекодировка: числовой возраст в группы. Заводится из карточки самого
-    # вопроса — своего раздела у перекодировок больше нет, а источник
-    # подставляется тем вопросом, из которого пришли.
+    # При открытии перекодировки из карточки её вопрос становится источником.
     page.click("#table-body tr:has-text('AGE') .question-cell")
     expect(page.locator("#question-recodings")).to_be_visible(timeout=UI_TIMEOUT)
     page.click("#question-recodings [data-new-recoding='AGE']")
@@ -300,8 +298,6 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
 
     _open_view(page, "reports")
 
-    # Фильтр: именованное правило по одному ответу. Создаётся из строки
-    # «База отчёта» — отдельного раздела под правила больше нет.
     page.click('[data-block="filter"] [data-new="filter"]')
     expect(page.locator("#filter-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.fill("#filter-name", "Только женщины")
@@ -316,18 +312,14 @@ def test_full_analyst_workflow_from_upload_to_downloaded_files(
         "120", timeout=UI_TIMEOUT
     )
     page.click("#save-filter")
-    # Поповер строится из конфигурации при открытии: открытый до ответа
-    # сервера, он показал бы прежний список. Под нагрузкой так и падало.
+    # Дожидаемся сохранения: поповер читает конфигурацию при открытии.
     expect(page.locator("#toast-container")).to_contain_text(
         "Правило сохранено", timeout=UI_TIMEOUT
     )
-    # Сохранённое правило попадает в поповер выбора базы — бывший экран целиком.
     page.click("#close-filter-editor")
     expect(page.locator(".task-entities")).to_contain_text("Только женщины", timeout=UI_TIMEOUT)
     _open_report_tab(page, "setup")
 
-    # Баннер теперь описывает только колонки отчёта и создаётся из строки
-    # «Колонки» того же раздела.
     page.click('[data-block="banner"] [data-new="banner"]')
     expect(page.locator("#banner-editor")).to_be_visible(timeout=UI_TIMEOUT)
     page.fill("#banner-name", "Пол")
@@ -456,9 +448,7 @@ def test_screens_switch_and_the_project_bar_actions_stay_reachable(
     expect(page.locator("#bld-picker")).to_be_visible(timeout=UI_TIMEOUT)
     page.keyboard.press("Escape")
     expect(page.locator("#bld-picker")).to_be_hidden(timeout=UI_TIMEOUT)
-    # Поповер раскрывается вниз от пилюли и целиком помещается в окно:
-    # прежняя версия цеплялась за верх пилюли и уезжала за нижний край,
-    # когда раздел не помещался в высоту.
+    # При низком окне поповер должен целиком помещаться под кнопкой.
     page.click('.bld-param[data-zone="filter"]')
     picker = page.locator("#bld-picker").bounding_box()
     viewport = page.viewport_size
@@ -469,7 +459,6 @@ def test_screens_switch_and_the_project_bar_actions_stay_reachable(
     _open_view(page, "analysis")
     expect(page.locator("#section-analysis")).to_be_visible(timeout=UI_TIMEOUT)
     expect(page.locator("#section-tables")).to_be_hidden()
-    # «Открытые ответы» — кодификатор; заглушек у разделов больше нет.
     _open_view(page, "text")
     expect(page.locator("#section-text")).to_be_visible(timeout=UI_TIMEOUT)
     expect(page.locator("#section-analysis")).to_be_hidden()
@@ -908,10 +897,7 @@ def test_category_groups_are_built_by_moving_answers(
     groups.nth(0).locator(".zone-move").click()
     expect(groups.nth(0).locator(".category-zone-count")).to_contain_text("160")
 
-    # Мышью: ответ перетаскивается в другую группу. Цель заранее выводится в
-    # видимую часть панели: иначе Playwright прокручивает панель посреди жеста,
-    # и Chromium теряет drop (так тест падал в CI, где вторая группа стояла
-    # на три пикселя ниже края панели).
+    # Прокручиваем панель до начала жеста: автопрокрутка во время него срывает drop в Chromium.
     groups.nth(1).evaluate("element => element.scrollIntoView({ block: 'end' })")
     pool.locator(".value-chip", has_text="Вторая").drag_to(groups.nth(1).locator(".value-chips"))
     expect(groups.nth(1).locator(".value-chip")).to_contain_text("Вторая", timeout=UI_TIMEOUT)

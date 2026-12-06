@@ -1,6 +1,3 @@
-/* Редактор фильтра: конструктор условий и предпросмотр базы. Классический скрипт после app.js (см. решение 016): пользуется
-   его состоянием, а app.js вызывает эти функции только после запуска. */
-
 function openFilter(filterId = null) {
   if (!confirmDiscard(openInspectorPanel())) return;
   currentFilterId = filterId;

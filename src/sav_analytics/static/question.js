@@ -1,6 +1,3 @@
-/* Карточка вопроса: тип, база, NET, набор вывода, пропуски и предпросмотр. Классический скрипт после app.js (см. решение 016): пользуется
-   его состоянием, а app.js вызывает эти функции только после запуска. */
-
 function openQuestion(code) {
   if (!confirmDiscard(openInspectorPanel())) return;
   currentQuestionCode = code;

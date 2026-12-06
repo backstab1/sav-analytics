@@ -140,8 +140,7 @@ def build_topline_artifacts(
         )
     trend = trend_project(project)
     if trend is not None:
-        # Лист трендов (PQ.19): те же вопросы, колонки — волны, стрелки —
-        # отличие от предыдущей волны. Считает тот же write_topline.
+        # Лист трендов использует write_topline со сравнением с предыдущей волной.
         trend_data = prepare_report_data(path, trend)
         write_topline(
             workbook.add_worksheet("Тренды"),

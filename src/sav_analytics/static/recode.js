@@ -1,6 +1,3 @@
-/* Редактор перекодировки: диапазоны, группы категорий и логические переменные. Классический скрипт после app.js (см. решение 016): пользуется
-   его состоянием, а app.js вызывает эти функции только после запуска. */
-
 /* Перекодировка — свойство переменной, а не отчёта: её заводят из карточки
    вопроса, на котором она строится. Отсюда и возврат: закрыв редактор,
    аналитик попадает обратно в тот вопрос, из которого пришёл. */
@@ -71,9 +68,7 @@ function fillRecodeSources(selected) {
   const sources = currentProject.inspection.variables.filter(item => (
     mode === "ranges" ? item.storage_type === "numeric" : item.value_labels.length > 0
   ));
-  // Без выбранной переменной список начинается с приглашения, а не с первой
-  // подходящей: раньше «+ Переменная → Группировка» молча подставляла ID
-  // анкеты. Пустое значение не пройдёт `required` при сохранении.
+  // Пустой вариант требует явно выбрать переменную перед сохранением.
   const known = sources.some(variable => variable.name === selected);
   const prompt = known ? "" : '<option value="" selected disabled>Выберите переменную…</option>';
   document.querySelector("#recode-source").innerHTML = prompt + sources.map(variable => `

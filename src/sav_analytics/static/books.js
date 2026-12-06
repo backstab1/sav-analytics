@@ -1,9 +1,3 @@
-/* Книги отчёта (PQ.7): у каждой свои баннер, общий фильтр и настройки.
-   Меню в шапке «Ручного отчёта» — тот же вид, что меню «Таблица» в
-   «Таблицах». Классический скрипт после report.js (решение 016): пользуется
-   currentProject, api и renderProject из app.js. Выбранная книга — та, что
-   собирается; переключение записывает проект и попадает в отмену. */
-
 const bookSwitch = document.querySelector("#book-switch");
 const bookMenu = document.querySelector("#book-menu");
 const bookList = document.querySelector("#book-list");

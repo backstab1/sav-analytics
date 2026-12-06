@@ -219,7 +219,6 @@ def test_schema_2_columns_become_explicit_blocks(tmp_path: Path) -> None:
     reports = repository.get(UUID(created["id"]))["configuration"]["table_reports"]
 
     assert reports[0]["cols"] == [{"sources": [q1]}, {"sources": [q2]}]
-    # Непарный хвост и раньше шёл отдельным блоком.
     assert reports[1]["cols"] == [{"sources": [q1, q2]}, {"sources": [q1]}]
     assert reports[2]["cols"] == []
     assert all("nested" not in report for report in reports)

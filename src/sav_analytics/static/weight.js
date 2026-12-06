@@ -1,6 +1,3 @@
-/* Редактор рассчитанного веса: измерения, цели и предпросмотр. Классический скрипт после app.js (см. решение 016): пользуется
-   его состоянием, а app.js вызывает эти функции только после запуска. */
-
 function openWeight(weightId = null) {
   if (!confirmDiscard(openInspectorPanel())) return;
   currentWeightId = weightId;
